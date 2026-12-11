@@ -106,17 +106,18 @@ func (r *SignatureKeyRequest) keyFileSpec() string {
 	return r.FilePath + "#" + r.Passphrase
 }
 
-func NewSignatureKeyRequest(filepath, passphrase, owner string, exists bool) (*SignatureKeyRequest, error) {
+func NewSignatureKeyRequest(filepath, passphrase, owner string, exists, quorumSigner bool) (*SignatureKeyRequest, error) {
 	err := validateFileSyntax(filepath)
 	if err != nil {
 		return nil, err
 	}
 	rootKeySpec := &SignatureKeyRequest{
-		FilePath:   filepath,
-		Passphrase: passphrase,
-		Algorithm:  SigKeyAlgorithmRSA2048,
-		Owner:      owner,
-		Exists:     exists,
+		FilePath:     filepath,
+		Passphrase:   passphrase,
+		Algorithm:    SigKeyAlgorithmRSA2048,
+		Owner:        owner,
+		Exists:       exists,
+		QuorumSigner: quorumSigner,
 	}
 	if err := validateSignatureKeyRequest(rootKeySpec); err != nil {
 		return nil, err
@@ -360,7 +361,7 @@ func NewAdditionalAdminRequest(name, filepath, passphrase string, exists, quorum
 // SignatureKeyRequest returns the validated SignatureKeyRequest for this
 // administrator's key file, so it can be passed to GenerateSignatureKey.
 func (r *AdditionalAdminRequest) SignatureKeyRequest() (*SignatureKeyRequest, error) {
-	return NewSignatureKeyRequest(r.FilePath, r.Passphrase, r.Name, r.Exists)
+	return NewSignatureKeyRequest(r.FilePath, r.Passphrase, r.Name, r.Exists, r.QuorumSigner)
 }
 
 // CryptoUnitClaimRequest contains parameters for claiming a crypto unit

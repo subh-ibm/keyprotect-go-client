@@ -415,7 +415,8 @@ const adminUserType = "admin"
 // thresholdsFromUnits converts the listed crypto units into their threshold
 // configuration. When cryptoUnitID is not empty only that unit is returned,
 // and an error is returned if it is not part of the instance. A missing or
-// non-positive threshold is reported as 0 (not configured).
+// non-positive threshold is reported as 1 (the default) once the unit is
+// claimed, and as 0 (not configured) while it is still available or reserved.
 func thresholdsFromUnits(units []CryptoUnit, cryptoUnitID string) ([]CryptoUnitThreshold, error) {
 	var result []CryptoUnitThreshold
 	for _, cu := range units {
@@ -423,6 +424,9 @@ func thresholdsFromUnits(units []CryptoUnit, cryptoUnitID string) ([]CryptoUnitT
 			continue
 		}
 		t := CryptoUnitThreshold{CryptoUnitID: cu.ID, State: cu.State}
+		if cu.State != CryptoUnitStateAvailable && cu.State != CryptoUnitStateReserved {
+			t.SignatureThreshold, t.RevocationThreshold = MinThreshold, MinThreshold
+		}
 		if cu.SignatureThreshold != nil && *cu.SignatureThreshold > 0 {
 			t.SignatureThreshold = *cu.SignatureThreshold
 		}
@@ -476,10 +480,9 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) verifyThresholds(ctx con
 	})
 }
 
-// thresholdNeedsSetting reports whether the threshold request differs from the
-// HSM default of 1/1. A nil request, or one where both values are 1, is skipped.
+// thresholdNeedsSetting reports whether the threshold request is present.
 func thresholdNeedsSetting(t *ThresholdRequest) bool {
-	return t != nil && (t.SignatureThreshold > 1 || t.RevocationThreshold > 1)
+	return t != nil
 }
 
 // canSetThreshold reports whether a unit whose state was read in step 1 can
@@ -584,6 +587,9 @@ func quorumSessionAuths(initial *SignatureKeyRequest, admins []*AdditionalAdminR
 		if a != nil && a.QuorumSigner {
 			auths = append(auths, AuthSpec{Username: a.Name, KeyFile: a.keyFileSpec()})
 		}
+	}
+	if len(auths) == 0 && initial != nil {
+		auths = append(auths, AuthSpec{Username: initialAdminUsername, KeyFile: initial.keyFileSpec()})
 	}
 	if len(auths) > limit {
 		auths = auths[:limit]
