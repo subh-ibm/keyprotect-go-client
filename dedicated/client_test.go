@@ -177,6 +177,7 @@ func TestSignatureKeyRequestValidation(t *testing.T) {
 				tt.password,
 				tt.role,
 				tt.generate,
+				false,
 			)
 			if tt.wantErr {
 				assert.Error(t, err, "NewSignatureKeyRequest() should return error")
@@ -287,7 +288,7 @@ func TestInitializeCryptoUnitsAdminValidation(t *testing.T) {
 	// A zero-value client is enough: validation fails before any API call.
 	client := &keyprotect_dedicated.KeyProtectCryptoUnitAPI{}
 
-	skr, err := keyprotect_dedicated.NewSignatureKeyRequest("kp-admin.key", "", "ADMIN", false)
+	skr, err := keyprotect_dedicated.NewSignatureKeyRequest("kp-admin.key", "", "ADMIN", false, false)
 	require.NoError(t, err)
 	mbk, err := keyprotect_dedicated.NewMasterKeyPartsSpec(2, "TEST", []string{"k1.key#pass", "k2.key#pass"}, false)
 	require.NoError(t, err)
@@ -440,6 +441,7 @@ func TestInitializeCryptoUnitsWithInvalidParams(t *testing.T) {
 		"test.key",
 		"testpass",
 		"ADMIN",
+		false,
 		false,
 	)
 
@@ -606,6 +608,7 @@ func TestInitializationErrors(t *testing.T) {
 			"",
 			"ADMIN",
 			true,
+			false,
 		)
 		if err != nil {
 			t.Log("Cannot create signature key request error: %w", err)
@@ -631,6 +634,7 @@ func TestInitializationErrors(t *testing.T) {
 			"test.key",
 			"",
 			"ADMIN",
+			false,
 			false,
 		)
 		if err != nil {
@@ -866,6 +870,7 @@ func TestCryptoUnitInitialization(t *testing.T) {
 		"",
 		"ADMIN",
 		false,
+		true,
 	)
 	require.NoError(t, err, "should create signature key request")
 
@@ -898,6 +903,147 @@ func TestCryptoUnitInitialization(t *testing.T) {
 	for i, cu := range units.CryptoUnits {
 		t.Logf("CryptoUnit [%d]: ID=%s, State=%s", i, cu.ID, cu.State)
 	}
+	t.Run("list_master_keys", func(t *testing.T) {
+		for _, cu := range units.CryptoUnits {
+			_, err := client.ListMasterKeys(cu.ID)
+			assert.Nil(t, err)
+		}
+	})
+	t.Run("get_cryptounit_auth_state", func(t *testing.T) {
+		for _, cu := range units.CryptoUnits {
+			_, err := client.GetAuthState(cu.ID)
+			assert.Nil(t, err)
+		}
+	})
+	t.Run("get_cryptounit_session_info", func(t *testing.T) {
+		for _, cu := range units.CryptoUnits {
+			_, err := client.GetSessionInfo(cu.ID)
+			assert.Nil(t, err)
+		}
+	})
+}
+
+func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
+	cleanupKeyFiles(t)
+
+	apiKey := os.Getenv("IBMCLOUD_API_KEY")
+	instanceID := os.Getenv("KP_INSTANCE_ID")
+	kpURL := os.Getenv("KP_URL")
+	iamEndpoint := os.Getenv("IBMCLOUD_IAM_API_ENDPOINT")
+
+	if apiKey == "" || instanceID == "" || kpURL == "" || iamEndpoint == "" {
+		t.Skip("Skipping integration test - missing required environment variables")
+	}
+	// Create test logger
+	testLogger := NewTestLogger(t, core.LevelInfo)
+
+	// Set as global SDK logger (affects all clients)
+	core.SetLogger(testLogger)
+	defer core.SetLogger(core.NewLogger(core.LevelError, nil, nil)) // Restore default
+	config := &keyprotect_dedicated.KeyProtectCryptoUnitAPIOptions{
+		URL: kpURL,
+		Authenticator: &core.IamAuthenticator{
+			ApiKey: apiKey,
+			URL:    iamEndpoint,
+		},
+	}
+
+	client, disconnect, err := keyprotect_dedicated.NewKeyProtectCryptoUnitAPI(config)
+	require.NoError(t, err, "should create client successfully")
+	defer disconnect()
+
+	// Create signature key request
+	rootKeySpec, err := keyprotect_dedicated.NewSignatureKeyRequest(
+		"signature.key",
+		"",
+		"ADMIN",
+		false,
+		true,
+	)
+	require.NoError(t, err, "should create signature key request")
+
+	// Create master key parts spec
+	mbkSpec, err := keyprotect_dedicated.NewMasterKeyPartsSpec(
+		2,
+		"IFHLSM",
+		[]string{
+			"mbk-1.key#abcd12",
+			"mbk-2.key#abcd12",
+		},
+		false,
+	)
+	require.NoError(t, err, "should create master key parts spec")
+
+	admin1, err := keyprotect_dedicated.NewAdditionalAdminRequest(
+		"ADMIN2",
+		"admin1.key",
+		"",
+		false,
+		true,
+	)
+	require.NoError(t, err, "should create admin1 request")
+
+	admin2, err := keyprotect_dedicated.NewAdditionalAdminRequest(
+		"ADMIN3",
+		"admin2.key",
+		"",
+		false,
+		false,
+	)
+	require.NoError(t, err, "should create admin2 request")
+
+	thresholdReq, err := keyprotect_dedicated.NewThresholdRequest(2, 2)
+	require.NoError(t, err, "should create threshold request")
+
+	// Initialize crypto units with quorum admins and threshold
+	t.Log("Initializing crypto units with quorum...")
+	err = client.InitializeCryptoUnits(
+		context.Background(),
+		rootKeySpec,
+		[]*keyprotect_dedicated.AdditionalAdminRequest{admin1, admin2},
+		thresholdReq,
+		mbkSpec,
+		instanceID,
+	)
+	if err != nil {
+		t.Logf("InitializeCryptoUnits error (may be expected if already initialized): %v", err)
+		t.Logf("718 errror: %s", err.Error())
+		t.Skip("Skipping integration test - cryptounit failed to initialize")
+	}
+
+	// List crypto units after initialization
+	units, _, err := client.ListCryptoUnits()
+	require.NoError(t, err, "should list crypto units after initialization")
+
+	t.Log("CryptoUnit states after initialization:")
+	for i, cu := range units.CryptoUnits {
+		t.Logf("CryptoUnit [%d]: ID=%s, State=%s", i, cu.ID, cu.State)
+	}
+
+	t.Run("verify_quorum_users_added", func(t *testing.T) {
+		for _, cu := range units.CryptoUnits {
+			users, err := client.ListUsers(cu.ID)
+			assert.NoError(t, err, "ListUsers should succeed for crypto unit %s", cu.ID)
+			userMap := make(map[string]bool)
+			for _, u := range users {
+				userMap[u.Username] = true
+				t.Logf("CryptoUnit %s user: %s (permissions: 0x%08x, mechanism: %s)", cu.ID, u.Username, u.Permissions, u.Mechanism)
+			}
+			assert.True(t, userMap["ADMIN"], "ADMIN should exist on crypto unit %s", cu.ID)
+			assert.True(t, userMap["ADMIN2"], "ADMIN2 (added quorum admin) should exist on crypto unit %s", cu.ID)
+			assert.True(t, userMap["ADMIN3"], "ADMIN3 (added quorum admin) should exist on crypto unit %s", cu.ID)
+		}
+	})
+
+	t.Run("verify_threshold_set", func(t *testing.T) {
+		thresholds, err := client.GetThreshold("")
+		assert.NoError(t, err, "GetThreshold should succeed")
+		for _, th := range thresholds {
+			assert.Equal(t, 2, th.SignatureThreshold, "SignatureThreshold should be 2")
+			assert.Equal(t, 2, th.RevocationThreshold, "RevocationThreshold should be 2")
+		}
+	})
+
 	t.Run("list_master_keys", func(t *testing.T) {
 		for _, cu := range units.CryptoUnits {
 			_, err := client.ListMasterKeys(cu.ID)
@@ -1208,6 +1354,7 @@ func TestCryptoUnitValidClientError(t *testing.T) {
 		"signature.key",
 		"",
 		"ADMIN",
+		false,
 		false,
 	)
 	require.NoError(t, err, "should create signature key request")
