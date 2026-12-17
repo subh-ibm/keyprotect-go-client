@@ -22,6 +22,14 @@ import (
 	"github.com/IBM/keyprotect-go-client/dedicated/common"
 )
 
+// checkKeyFileExists returns a CryptoUnitAPIError when the key file is not accessible.
+func checkKeyFileExists(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return NewError(KeyFileOpenError, fmt.Sprintf("unable to open keyfile %q: %v", path, err))
+	}
+	return nil
+}
+
 // detachedCtx wraps a parent context but is immune to its cancellation.
 // It inherits all Values (auth tokens, request headers, etc.) from the
 // parent, but Done() always returns nil, Err() always returns nil, and

@@ -264,6 +264,15 @@ const (
 	HSMFsFlash = 2
 )
 
+// Master Key slot constants
+const (
+	// mainMasterKeySlot is the HSM slot holding the active Master Key.
+	mainMasterKeySlot = 3
+	// backupMasterKeySlot is the HSM slot holding the backup copy of the Master Key
+	// written during the initial import.
+	backupMasterKeySlot = 8
+)
+
 // Threshold configuration constants
 const (
 	// MinThreshold and MaxThreshold bound the signature and revocation threshold values

@@ -34,14 +34,6 @@ const DefaultServiceName = "keyprotect-cryptounit-go-sdk"
 
 const DefaultServicePort = 443
 
-const (
-	// mainMasterKeySlot is the HSM slot holding the active Master Key.
-	mainMasterKeySlot = 3
-	// backupMasterKeySlot is the HSM slot holding the backup copy of the Master Key
-	// written during the initial import.
-	backupMasterKeySlot = 8
-)
-
 var AlternativeServiceURLEnvVars = []string{
 	"IBMCLOUD_KP_CRYPTOUNIT_ENDPOINT",
 	"KP_TARGET_ADDR",
@@ -262,17 +254,6 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) CreateCryptoUnitSession(
 	}
 	_, err := keyProtectCryptoUnitAPI.connectCryptoUnit(auths, loginSpec.CryptoUnitID, loginSpec.Port)
 	return err
-}
-
-// keyFileOpenError is the error code for a key file that cannot be opened.
-const keyFileOpenError uint32 = 0xB9061003
-
-// checkKeyFileExists returns a CryptoUnitAPIError when the key file is not accessible.
-func checkKeyFileExists(path string) error {
-	if _, err := os.Stat(path); err != nil {
-		return NewError(keyFileOpenError, fmt.Sprintf("unable to open keyfile %q: %v", path, err))
-	}
-	return nil
 }
 
 func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) connectCryptoUnit(auths []sessionAuth, cryptoUnitID string, port int) (uintptr, error) {
@@ -1123,13 +1104,14 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 		slots = []int{backupMasterKeySlot, mainMasterKeySlot}
 	}
 
+	// Headers common to every slot import are copied once; only MBK-Slot varies.
+	slotHeaders := make(map[string]string, len(sdkHeaders)+1)
+	for k, v := range sdkHeaders {
+		slotHeaders[k] = v
+	}
+
 	for _, slot := range slots {
 		// The service requires the MBK-Slot header to match the slot being written.
-		// Copy the headers so each import gets its own slot value.
-		slotHeaders := make(map[string]string, len(sdkHeaders)+1)
-		for k, v := range sdkHeaders {
-			slotHeaders[k] = v
-		}
 		slotHeaders["MBK-Slot"] = strconv.Itoa(slot)
 
 		// Pass the comma-separated string to the C func

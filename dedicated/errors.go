@@ -6,6 +6,9 @@ import "fmt"
 // connection while restarting. It is not a failure of the restart.
 const HSMRestartConnRefused uint32 = 0xB901306F
 
+// KeyFileOpenError is the error code for a key file that cannot be opened.
+const KeyFileOpenError uint32 = 0xB9061003
+
 // CryptoUnitAPIError represents an error from the API
 type CryptoUnitAPIError struct {
 	Code    uint32
@@ -173,7 +176,7 @@ func getErrorMessage(code uint32) string {
 		return "an internal error has occurred, please try again later"
 
 	// File/Key Errors (0xB906xxxx range)
-	case 0xB9061003:
+	case KeyFileOpenError:
 		return "unable to open keyfile"
 	case 0xB9061004:
 		return "unknown type of keyfile"

@@ -891,7 +891,6 @@ func TestCryptoUnitInitialization(t *testing.T) {
 	err = client.InitializeCryptoUnits(context.Background(), rootKeySpec, nil, nil, mbkSpec, instanceID)
 	if err != nil {
 		t.Logf("InitializeCryptoUnits error (may be expected if already initialized): %v", err)
-		t.Logf("718 errror: %s", err.Error())
 		t.Skip("Skipping integration test - cryptounit failed to initialize")
 	}
 
@@ -1007,7 +1006,6 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 	)
 	if err != nil {
 		t.Logf("InitializeCryptoUnits error (may be expected if already initialized): %v", err)
-		t.Logf("718 errror: %s", err.Error())
 		t.Skip("Skipping integration test - cryptounit failed to initialize")
 	}
 
