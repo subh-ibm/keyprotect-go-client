@@ -1037,7 +1037,7 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKey(cryptoUn
 // Parameters:
 //   - ctx: Context for controlling timeouts and cancellation
 //   - cryptoUnitID: The ID of the crypto unit to import the Master Key to
-//   - request: ImportMaster KeyRequest containing the key specifications and slot number
+//   - request: ImportMaster KeyRequest containing the key specifications
 //
 // Returns:
 //   - string: Response data from the import operation
@@ -1063,15 +1063,6 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 	if len(request.KeyShareFiles) == 0 {
 		return fmt.Errorf("KeyShareFiles is required and cannot be empty")
 	}
-	if request.SlotNo < 0 {
-		return fmt.Errorf("SlotNo must be non-negative")
-	}
-
-	// Default SlotNo to 3 if not set
-	slotNo := request.SlotNo
-	if slotNo == 0 {
-		slotNo = mainMasterKeySlot
-	}
 
 	sessionID, err := keyProtectCryptoUnitAPI.getSessionID(cryptoUnitID)
 	if err != nil {
@@ -1096,13 +1087,9 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 			}
 		}
 	}
-	// When importing to the main slot, also import the same key to the backup
-	// slot first (matching the CLI behaviour). An explicitly requested
-	// non-main slot is imported on its own.
-	slots := []int{slotNo}
-	if slotNo == mainMasterKeySlot {
-		slots = []int{backupMasterKeySlot, mainMasterKeySlot}
-	}
+	// The key is imported to the backup slot first and then to the main slot
+	// (matching the CLI behaviour).
+	slots := []int{backupMasterKeySlot, mainMasterKeySlot}
 
 	// Headers common to every slot import are copied once; only MBK-Slot varies.
 	slotHeaders := make(map[string]string, len(sdkHeaders)+1)
@@ -1145,7 +1132,6 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 //	cryptoUnitIDs := []string{"cu-1", "cu-2", "cu-3"}
 //	request := &ImportMaster KeyRequest{
 //	    KeyShareFiles: []string{"key1.key#pass1", "key2.key#pass2"},
-//	    SlotNo: 3,
 //	}
 //	results := client.ImportMasterKeyToCryptoUnits(cryptoUnitIDs, request)
 //	for _, result := range results {
@@ -1338,8 +1324,8 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) InitializeCryptoUnits(
 	// ── Step 4c: Set the signature/revocation threshold (optional) ────────────
 	// Runs once the additional admins exist and before the KMS user is added,
 	// because the threshold can only be configured in the 'claimed' state.
-	// Skipped when both values are 1 (the HSM default).
-	if thresholdNeedsSetting(thresholdReq) && startStep <= StepAddKMSUser {
+	// Skipped when no threshold request is given.
+	if thresholdReq != nil && startStep <= StepAddKMSUser {
 		var restarted []CryptoUnit
 		for _, cu := range cryptoUnits.CryptoUnits {
 			if !canSetThreshold(cu.State) {

@@ -25,7 +25,7 @@ import (
 // checkKeyFileExists returns a CryptoUnitAPIError when the key file is not accessible.
 func checkKeyFileExists(path string) error {
 	if _, err := os.Stat(path); err != nil {
-		return NewError(KeyFileOpenError, fmt.Sprintf("unable to open keyfile %q: %v", path, err))
+		return fmt.Errorf("keyfile %q not found or not accessible: %w", path, err)
 	}
 	return nil
 }
@@ -486,11 +486,6 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) verifyThresholds(ctx con
 		}
 		return nil
 	})
-}
-
-// thresholdNeedsSetting reports whether the threshold request is present.
-func thresholdNeedsSetting(t *ThresholdRequest) bool {
-	return t != nil
 }
 
 // canSetThreshold reports whether a unit whose state was read in step 1 can

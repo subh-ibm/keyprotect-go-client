@@ -126,11 +126,9 @@ func validateAdditionalAdmins(admins []*AdditionalAdminRequest, initial *Signatu
 			return fmt.Errorf("insufficient admins: have %d, need at least %d for the configured thresholds", total, needed)
 		}
 		// The quorum session is only opened when the threshold is applied.
-		if thresholdNeedsSetting(threshold) {
-			signers := len(quorumSessionAuths(initial, admins, total))
-			if signers < needed {
-				return fmt.Errorf("insufficient quorum signers: have %d, need at least %d for the configured thresholds", signers, needed)
-			}
+		signers := len(quorumSessionAuths(initial, admins, total))
+		if signers < needed {
+			return fmt.Errorf("insufficient quorum signers: have %d, need at least %d for the configured thresholds", signers, needed)
 		}
 	}
 	return nil

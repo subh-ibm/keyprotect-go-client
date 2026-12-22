@@ -124,16 +124,6 @@ func TestUserExists(t *testing.T) {
 	assert.False(t, userExists(nil, "ADMIN"))
 }
 
-// TestThresholdNeedsSetting tests that setting is required whenever a threshold
-// request is provided.
-func TestThresholdNeedsSetting(t *testing.T) {
-	assert.False(t, thresholdNeedsSetting(nil))
-	assert.True(t, thresholdNeedsSetting(&ThresholdRequest{SignatureThreshold: 1, RevocationThreshold: 1}))
-	assert.True(t, thresholdNeedsSetting(&ThresholdRequest{SignatureThreshold: 2, RevocationThreshold: 2}))
-	assert.True(t, thresholdNeedsSetting(&ThresholdRequest{SignatureThreshold: 2, RevocationThreshold: 1}))
-	assert.True(t, thresholdNeedsSetting(&ThresholdRequest{SignatureThreshold: 1, RevocationThreshold: 3}))
-}
-
 // TestCanSetThreshold tests that only units not yet past 'claimed' are eligible.
 func TestCanSetThreshold(t *testing.T) {
 	for _, s := range []CryptoUnitState{CryptoUnitStateAvailable, CryptoUnitStateReserved, CryptoUnitStateClaimed} {

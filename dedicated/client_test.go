@@ -3,11 +3,9 @@ package dedicated_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"testing"
 
 	"github.com/IBM/go-sdk-core/v5/core"
@@ -718,7 +716,7 @@ func TestHexErrorCodeFromValidClient(t *testing.T) {
 		}
 	}()
 
-	t.Run("connect with invalid keyfile returns hex error", func(t *testing.T) {
+	t.Run("connect with nonexistent keyfile returns not found error", func(t *testing.T) {
 		// Try to create a session with a nonexistent key file
 		loginSpec := &keyprotect_dedicated.LoginSpec{
 			KeyFile:      "nonexistent-file.key",
@@ -732,42 +730,11 @@ func TestHexErrorCodeFromValidClient(t *testing.T) {
 		// Verify error is returned
 		require.Error(t, err, "should return error with nonexistent key file")
 
-		// Check error message for hex code
-		errMsg := err.Error()
-		t.Logf("Full error message: %s", errMsg)
-
-		// Check if error contains hex code (0xXXXXXXXX format)
-		if assert.Regexp(t, `0x[0-9A-Fa-f]{8}`, errMsg, "error should contain 8-digit hex code") {
-			t.Logf("✓ Hex error code found in error message")
-
-			// Try to extract and parse the hex code
-			re := regexp.MustCompile(`0x([0-9A-Fa-f]{8})`)
-			matches := re.FindStringSubmatch(errMsg)
-			if len(matches) > 1 {
-				hexCode := matches[0]
-				t.Logf("Extracted hex code: %s", hexCode)
-
-				// Parse the hex value
-				var code uint32
-				if _, err := fmt.Sscanf(hexCode, "0x%x", &code); err != nil {
-					t.Logf("Failed to parse hex code: %v", err)
-				}
-				t.Logf("Parsed error code: 0x%08X (%d)", code, code)
-				t.Logf("Translated error: %s", keyprotect_dedicated.TranslateErrorCode(code))
-			}
-		}
-
-		// Also check if it's wrapped in a CryptoUnitAPIError
-		var apiErr *keyprotect_dedicated.CryptoUnitAPIError
-		if errors.As(err, &apiErr) {
-			t.Logf("✓ Error is CryptoUnitAPIError type")
-			t.Logf("  Code: 0x%08X", apiErr.Code)
-			t.Logf("  Message: %s", apiErr.Message)
-			t.Logf("  IsAuthError: %v", keyprotect_dedicated.IsAuthError(apiErr))
-			t.Logf("  IsConnectionError: %v", keyprotect_dedicated.IsConnectionError(apiErr))
-			t.Logf("  IsSessionError: %v", keyprotect_dedicated.IsSessionError(apiErr))
-			t.Logf("  IsUserError: %v", keyprotect_dedicated.IsUserError(apiErr))
-		}
+		// The key file is validated by the SDK before any request is made, so
+		// this is a plain error that wraps the underlying os error.
+		t.Logf("Full error message: %s", err.Error())
+		assert.Contains(t, err.Error(), "nonexistent-file.key")
+		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
 

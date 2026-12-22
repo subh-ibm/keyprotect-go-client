@@ -184,9 +184,6 @@ type MasterKeyPartsSpec struct {
 	// This will be converted to comma-separated string
 	KeyShareFiles []string
 
-	// SlotNo is the slot number where the MBK will be imported (0-based)
-	SlotNo int
-
 	// Exists determines if the master key parts files in KeyShareFiles are existing files.
 	Exists bool
 }
@@ -211,7 +208,6 @@ func NewMasterKeyPartsSpec(k int, keyName string, keysharefiles []string, exists
 		K:             uint8(k),
 		KeyName:       keyName,
 		KeyShareFiles: keysharefiles,
-		SlotNo:        3,
 		Exists:        exists,
 	}
 	if err := validateMasterKeyPartsSpec(mkps); err != nil {
