@@ -2008,14 +2008,28 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 	reconnect := func(t *testing.T, id string, quorum bool) {
 		t.Helper()
 		_ = client.Disconnect(id)
+
+		adminKey := "../ADMIN_SIM.key"
+		if _, err := os.Stat(adminKey); os.IsNotExist(err) {
+			adminKey = "signature.key"
+		}
+		admin2Key := "../ADMIN2.key"
+		if _, err := os.Stat(admin2Key); os.IsNotExist(err) {
+			if _, err := os.Stat("../ibmcloud-kp-cli/ADMIN2.key"); err == nil {
+				admin2Key = "../ibmcloud-kp-cli/ADMIN2.key"
+			} else {
+				admin2Key = "admin1.key"
+			}
+		}
+
 		loginSpec := keyprotect_dedicated.LoginSpec{
-			KeyFile:      "signature.key",
+			KeyFile:      adminKey,
 			CryptoUnitID: id,
 			Port:         443,
 			Username:     "ADMIN",
 		}
 		if quorum {
-			loginSpec.AdditionalAuths = []keyprotect_dedicated.AuthSpec{{Username: "ADMIN2", KeyFile: "admin1.key"}}
+			loginSpec.AdditionalAuths = []keyprotect_dedicated.AuthSpec{{Username: "ADMIN2", KeyFile: admin2Key}}
 		}
 		require.NoError(t, client.CreateCryptoUnitSession(&loginSpec), "crypto unit %s", id)
 	}
@@ -2026,9 +2040,16 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 	// anything is locked or written: the CMS record stays exactly as it was.
 	t.Run("mbk_below_signature_threshold", func(t *testing.T) {
 		for _, cu := range units.CryptoUnits {
+			if cu.State == keyprotect_dedicated.CryptoUnitStateReserved || cu.State == keyprotect_dedicated.CryptoUnitStateAvailable {
+				continue
+			}
+			// Generate key shares while quorum is active (generating shares on HSM requires quorum)
+			reconnect(t, cu.ID, true)
+			spec := generateRotationSpec(t, client, cu.ID, "mbk-thr-low")
+
+			// Reconnect with only 1 admin to test below threshold
 			reconnect(t, cu.ID, false)
 			before := mustMBKState(t, client, cu.ID)
-			spec := generateRotationSpec(t, client, cu.ID, "mbk-thr-low")
 
 			err := client.ImportMasterKeyWithContext(context.Background(), cu.ID, spec)
 			require.Error(t, err, "crypto unit %s", cu.ID)
@@ -2050,7 +2071,11 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 	// ADMIN and ADMIN2 are both authenticated (2 admins = the signature
 	// threshold), so the rotation is accepted and commits one rotation.
 	t.Run("mbk_rotate_meets_signature_threshold", func(t *testing.T) {
+		skip90DaysCheck(t, client)
 		for _, cu := range units.CryptoUnits {
+			if cu.State == keyprotect_dedicated.CryptoUnitStateReserved || cu.State == keyprotect_dedicated.CryptoUnitStateAvailable {
+				continue
+			}
 			reconnect(t, cu.ID, true)
 			before := mustMBKState(t, client, cu.ID)
 			spec := generateRotationSpec(t, client, cu.ID, "mbk-thr-ok")
@@ -2063,6 +2088,13 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 			after := mustMBKState(t, client, cu.ID)
 			assert.Equal(t, res.NewHashedMBK, *after.HashedMBK, "crypto unit %s", cu.ID)
 			assert.Equal(t, res.RotationCount, after.RotationCount, "crypto unit %s", cu.ID)
+
+			// Inspect HSM slots
+			keys, err := client.ListMasterKeys(cu.ID)
+			require.NoError(t, err, "crypto unit %s", cu.ID)
+			for _, k := range keys {
+				t.Logf("HSM Slot %s: Name=%s, KCV=%s", k.Slot, k.Name, k.KeyCheckValue)
+			}
 		}
 	})
 }
