@@ -221,6 +221,18 @@ func validateDeleteQuorum(users []UserInfo, authenticatedUsers []string, usernam
 	return nil
 }
 
+// validateSignatureQuorum applies the CMS master key rule on the client side:
+// the admins authenticated on the session must reach the signature threshold
+// before a master key is imported or rotated. A threshold of 0 (not
+// configured) is left to the management service to reject.
+func validateSignatureQuorum(authenticatedAdmins, signatureThreshold int) error {
+	if signatureThreshold > 0 && authenticatedAdmins < signatureThreshold {
+		return fmt.Errorf("insufficient authenticated admins: signature-threshold requires %d, got %d",
+			signatureThreshold, authenticatedAdmins)
+	}
+	return nil
+}
+
 // checkFileExists returns an error if the file at path does not exist or
 // cannot be stat'd. Use this when the caller asserts the file must already
 // be present (e.g. MasterKeyPartsSpec.Exists = true).
@@ -245,4 +257,51 @@ func validateFileSyntax(path string) error {
 		return fmt.Errorf("filepath %s is not valid", path)
 	}
 	return nil
+}
+
+// validateRotateSpec checks the key shares of a rotation and returns the
+// comma-separated keyspec. Like the CLI, rotation never generates key shares.
+// Each entry is "filepath#passphrase". An entry must not be blank, have
+// leading or trailing whitespace, contain a comma (the keyspec separator),
+// point to a directory, or repeat a file already listed; at least two distinct
+// shares are required, as for an import.
+func validateRotateSpec(spec *MasterKeyPartsSpec) (string, error) {
+	if spec == nil {
+		return "", fmt.Errorf("master key parts spec cannot be nil")
+	}
+	if len(spec.KeyShareFiles) == 0 {
+		return "", fmt.Errorf("KeyShareFiles is required and cannot be empty")
+	}
+	seen := make(map[string]struct{}, len(spec.KeyShareFiles))
+	for i, file := range spec.KeyShareFiles {
+		if strings.TrimSpace(file) == "" {
+			return "", fmt.Errorf("KeyShareFiles[%d]: entry cannot be empty", i)
+		}
+		path, _ := splitKeyFileSpec(file)
+		if file != strings.TrimSpace(file) || path != strings.TrimSpace(path) {
+			return "", fmt.Errorf("KeyShareFiles[%d]: entry %q must not have leading or trailing whitespace around the file path or the entry", i, file)
+		}
+		if path == "" {
+			return "", fmt.Errorf("KeyShareFiles[%d]: file path cannot be empty", i)
+		}
+		if strings.Contains(file, ",") {
+			return "", fmt.Errorf("KeyShareFiles[%d]: entry must not contain ','", i)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", fmt.Errorf("failed to find key share file %s (generate it first with GenerateMasterKey): %w", path, err)
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("KeyShareFiles[%d]: %s is a directory, not a key share file", i, path)
+		}
+		clean := filepath.Clean(path)
+		if _, dup := seen[clean]; dup {
+			return "", fmt.Errorf("KeyShareFiles[%d]: duplicate key share file %q", i, path)
+		}
+		seen[clean] = struct{}{}
+	}
+	if len(spec.KeyShareFiles) < 2 {
+		return "", fmt.Errorf("array of KeyShareFiles cannot be less than 2")
+	}
+	return strings.Join(spec.KeyShareFiles, ","), nil
 }

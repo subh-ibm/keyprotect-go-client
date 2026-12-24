@@ -298,6 +298,20 @@ func TestValidateDeleteQuorum(t *testing.T) {
 	// Unconfigured revocation threshold is not enforced.
 	assert.NoError(t, validateDeleteQuorum(users, nil, "admin2", 0, 0))
 }
+func TestValidateSignatureQuorum(t *testing.T) {
+	// Authenticated admins below the signature threshold are rejected.
+	err := validateSignatureQuorum(1, 2)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "signature-threshold requires 2, got 1")
+	assert.Error(t, validateSignatureQuorum(0, 1))
+
+	// Meeting or exceeding the threshold is accepted.
+	assert.NoError(t, validateSignatureQuorum(2, 2))
+	assert.NoError(t, validateSignatureQuorum(3, 2))
+
+	// An unconfigured threshold is left to the management service.
+	assert.NoError(t, validateSignatureQuorum(0, 0))
+}
 
 func TestRetryWithBackoff(t *testing.T) {
 	var waits []time.Duration
