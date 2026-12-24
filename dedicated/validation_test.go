@@ -260,6 +260,45 @@ func TestQuorumSessionAuths(t *testing.T) {
 	assert.Empty(t, quorumSessionAuths(nil, nil, 2))
 }
 
+func TestCountAdmins(t *testing.T) {
+	users := []UserInfo{
+		{Username: "ADMIN", Permissions: AdminPermission},
+		{Username: "admin2", Permissions: AdminPermission},
+		{Username: "kms-user", Permissions: 0x2},
+	}
+	authed, total := countAdmins(users, []string{"ADMIN", "kms-user"})
+	assert.Equal(t, 1, authed) // non-admin users are not counted
+	assert.Equal(t, 2, total)
+
+	authed, total = countAdmins(users, []string{"ADMIN", "admin2"})
+	assert.Equal(t, 2, authed)
+	assert.Equal(t, 2, total)
+}
+
+func TestValidateDeleteQuorum(t *testing.T) {
+	users := []UserInfo{
+		{Username: "ADMIN", Permissions: AdminPermission},
+		{Username: "admin2", Permissions: AdminPermission},
+		{Username: "kms-user", Permissions: 0x2},
+	}
+
+	// Threshold 2 with a single authenticated admin is rejected.
+	err := validateDeleteQuorum(users, []string{"ADMIN"}, "kms-user", 2, 2)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "revocation-threshold requires 2, got 1")
+
+	// Both admins authenticated: deleting a non-admin is allowed.
+	assert.NoError(t, validateDeleteQuorum(users, []string{"ADMIN", "admin2"}, "kms-user", 2, 2))
+
+	// Deleting an admin would leave fewer admins than the threshold.
+	err = validateDeleteQuorum(users, []string{"ADMIN", "admin2"}, "admin2", 2, 2)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "remaining count (1) < required threshold (2)")
+
+	// Unconfigured revocation threshold is not enforced.
+	assert.NoError(t, validateDeleteQuorum(users, nil, "admin2", 0, 0))
+}
+
 func TestRetryWithBackoff(t *testing.T) {
 	var waits []time.Duration
 	sleep := func(d time.Duration) { waits = append(waits, d) }

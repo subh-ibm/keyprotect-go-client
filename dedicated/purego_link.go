@@ -40,7 +40,7 @@ var (
 	getAuthStateFunc       func(sessionID uintptr, authState *int32) int32
 	listUsersFunc          func(sessionID uintptr, result **byte) int32
 	addUserFunc            func(sessionID uintptr, username *byte, userType *byte, credential *byte, credHash *byte, attributes *byte, headers *byte, result **byte) int32
-	deleteUserFunc         func(sessionID uintptr, username *byte) int32
+	deleteUserFunc         func(sessionID uintptr, username *byte, headers *byte) int32
 	generateRSAKeyFunc     func(instanceID *byte, keySpec *byte, keySizeBits uint32, owner *byte, passphrase *byte, result **byte) int32
 	generateECDSAKeyFunc   func(instanceID *byte, keySpec *byte, curve *byte, owner *byte, passphrase *byte, result **byte) int32
 	listMBKKeysFunc        func(sessionID uintptr, result **byte) int32
@@ -497,13 +497,14 @@ func callAddUser(sessionID uintptr, username, userType, credential, credHash, at
 }
 
 // callDeleteUser wraps the C function call
-func callDeleteUser(sessionID uintptr, username string) error {
+func callDeleteUser(sessionID uintptr, username string, addtlHeaders map[string]string) error {
 	// Initialize library if not already done
 	if err := initLibrary(); err != nil {
 		return fmt.Errorf("library initialization failed: %w", err)
 	}
 
-	result := deleteUserFunc(sessionID, cString(username))
+	headerStr := convertHeadersToString(addtlHeaders)
+	result := deleteUserFunc(sessionID, cString(username), cString(headerStr))
 	if result != 0 {
 		// Validate result is non-negative before conversion
 		if result < 0 {

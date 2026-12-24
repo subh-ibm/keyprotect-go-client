@@ -134,6 +134,14 @@ const (
 	SigKeyAlgorithmRSA2048    = "RSA-2048"
 )
 
+// Master key share validation constants
+const (
+	KeysharePassphraseMinLength = 6
+	KeysharePassphraseMaxLength = 255
+	KeyshareFilePathMinLength   = 1
+	KeyshareFilePathMaxLength   = 255
+)
+
 type contextKey string
 
 const headersKey contextKey = "request-headers"
@@ -482,6 +490,8 @@ type session struct {
 	id           uintptr
 	CryptoUnitID string
 	Username     string
+	// authUsers are the users authenticated on the session (the quorum signers)
+	authUsers []string
 }
 
 // newSession creates a new session object with a valid pointer and non-empty fields

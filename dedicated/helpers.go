@@ -22,10 +22,15 @@ import (
 	"github.com/IBM/keyprotect-go-client/dedicated/common"
 )
 
-// checkKeyFileExists returns a CryptoUnitAPIError when the key file is not accessible.
+// checkKeyFileExists returns an error when the key file is not accessible
+// or when the path refers to a directory rather than a file.
 func checkKeyFileExists(path string) error {
-	if _, err := os.Stat(path); err != nil {
+	info, err := os.Stat(path)
+	if err != nil {
 		return fmt.Errorf("keyfile %q not found or not accessible: %w", path, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("keyfile %q is a directory, expected a file", path)
 	}
 	return nil
 }
@@ -546,6 +551,22 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) addAdditionalAdmins(ctx 
 		logger.Info("additional admin %s added to crypto unit %s", a.Name, cryptoUnitID)
 	}
 	return nil
+}
+
+// adminCounts returns the number of admins authenticated on the crypto unit's
+// session and the total number of admins on the unit (the SDK equivalent of the
+// CLI's getAdminCounts). CMS compares them with the unit's thresholds.
+func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) adminCounts(cryptoUnitID string) (authenticatedAdmins, totalAdmins int, err error) {
+	sess, ok := keyProtectCryptoUnitAPI.sessions.get(cryptoUnitID)
+	if !ok {
+		return 0, 0, fmt.Errorf("not connected to crypto unit %s: call ConnectCryptoUnit first", cryptoUnitID)
+	}
+	users, err := keyProtectCryptoUnitAPI.ListUsers(cryptoUnitID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("failed to retrieve admin counts for crypto unit %s: %w", cryptoUnitID, err)
+	}
+	authenticatedAdmins, totalAdmins = countAdmins(users, sess.authUsers)
+	return authenticatedAdmins, totalAdmins, nil
 }
 
 // userExists reports whether a user with the given name is in users.

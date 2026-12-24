@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/IBM/go-sdk-core/v5/core"
@@ -200,7 +201,7 @@ func TestMasterKeyPartsSpecValidation(t *testing.T) {
 			name:      "valid 2-of-2",
 			threshold: 2,
 			label:     "TEST",
-			parts:     []string{"key1#pass1", "key2#pass2"},
+			parts:     []string{"key1#pass123", "key2#pass456"},
 			generate:  true,
 			wantErr:   false,
 		},
@@ -208,7 +209,7 @@ func TestMasterKeyPartsSpecValidation(t *testing.T) {
 			name:      "threshold exceeds parts",
 			threshold: 3,
 			label:     "TEST",
-			parts:     []string{"key1#pass1", "key2#pass2"},
+			parts:     []string{"key1#pass123", "key2#pass456"},
 			generate:  true,
 			wantErr:   true,
 		},
@@ -224,9 +225,57 @@ func TestMasterKeyPartsSpecValidation(t *testing.T) {
 			name:      "zero threshold",
 			threshold: 0,
 			label:     "TEST",
-			parts:     []string{"key1#pass1", "key2#pass2"},
+			parts:     []string{"key1#pass123", "key2#pass456"},
 			generate:  true,
 			wantErr:   true,
+		},
+		{
+			name:      "passphrase too short",
+			threshold: 2,
+			label:     "TEST",
+			parts:     []string{"key1#pass1", "key2#pass456"},
+			generate:  true,
+			wantErr:   true,
+		},
+		{
+			name:      "passphrase too long",
+			threshold: 2,
+			label:     "TEST",
+			parts:     []string{"key1#" + strings.Repeat("a", keyprotect_dedicated.KeysharePassphraseMaxLength+1), "key2#pass456"},
+			generate:  true,
+			wantErr:   true,
+		},
+		{
+			name:      "missing passphrase",
+			threshold: 2,
+			label:     "TEST",
+			parts:     []string{"key1", "key2#pass456"},
+			generate:  true,
+			wantErr:   true,
+		},
+		{
+			name:      "empty file path",
+			threshold: 2,
+			label:     "TEST",
+			parts:     []string{"#pass123", "key2#pass456"},
+			generate:  true,
+			wantErr:   true,
+		},
+		{
+			name:      "file path too long",
+			threshold: 2,
+			label:     "TEST",
+			parts:     []string{strings.Repeat("a", keyprotect_dedicated.KeyshareFilePathMaxLength+1) + "#pass123", "key2#pass456"},
+			generate:  true,
+			wantErr:   true,
+		},
+		{
+			name:      "passphrase containing # is kept intact",
+			threshold: 2,
+			label:     "TEST",
+			parts:     []string{"key1#pa#ss123", "key2#pass456"},
+			generate:  true,
+			wantErr:   false,
 		},
 	}
 
@@ -288,7 +337,7 @@ func TestInitializeCryptoUnitsAdminValidation(t *testing.T) {
 
 	skr, err := keyprotect_dedicated.NewSignatureKeyRequest("kp-admin.key", "", "ADMIN", false, false)
 	require.NoError(t, err)
-	mbk, err := keyprotect_dedicated.NewMasterKeyPartsSpec(2, "TEST", []string{"k1.key#pass", "k2.key#pass"}, false)
+	mbk, err := keyprotect_dedicated.NewMasterKeyPartsSpec(2, "TEST", []string{"k1.key#passw0rd", "k2.key#passw0rd"}, false)
 	require.NoError(t, err)
 	admin := func(name, path string) *keyprotect_dedicated.AdditionalAdminRequest {
 		a, err := keyprotect_dedicated.NewAdditionalAdminRequest(name, path, "", false, true)
@@ -446,7 +495,7 @@ func TestInitializeCryptoUnitsWithInvalidParams(t *testing.T) {
 	mbkSpec, _ := keyprotect_dedicated.NewMasterKeyPartsSpec(
 		2,
 		"TEST",
-		[]string{"key1#pass1", "key2#pass2"},
+		[]string{"key1#pass123", "key2#pass456"},
 		false,
 	)
 
@@ -616,7 +665,7 @@ func TestInitializationErrors(t *testing.T) {
 		mbkSpec, err := keyprotect_dedicated.NewMasterKeyPartsSpec(
 			2,
 			"TEST",
-			[]string{"key1#pass1", "key2#pass2"},
+			[]string{"key1#pass123", "key2#pass456"},
 			true,
 		)
 		if err != nil {
@@ -642,7 +691,7 @@ func TestInitializationErrors(t *testing.T) {
 		mbkSpec, err := keyprotect_dedicated.NewMasterKeyPartsSpec(
 			2,
 			"TEST",
-			[]string{"key1#pass1", "key2#pass2"},
+			[]string{"key1#pass123", "key2#pass456"},
 			true,
 		)
 		if err != nil {

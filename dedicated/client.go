@@ -300,6 +300,9 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) connectCryptoUnit(auths 
 		clsSession()
 		return 0, err
 	}
+	for _, a := range auths {
+		session.authUsers = append(session.authUsers, a.User)
+	}
 	if err := keyProtectCryptoUnitAPI.sessions.add(session); err != nil {
 		// if there was an error adding to the session pool
 		clsSession()
@@ -483,6 +486,8 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ClaimCryptoUnitWithConte
 	}
 	builder.AddHeader("Crypto-Unit-ID", cryptoUnitID)
 	builder.AddHeader("Content-Type", "application/json")
+	// Same as the CLI: CMS sets the default thresholds (1/1) on claim.
+	builder.AddHeader("Threshold-Enabled", "true")
 
 	// Set request body
 	_, err = builder.SetBodyContentJSON(claimBody)
@@ -757,6 +762,13 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) AddUserWithContext(ctx c
 		return err
 	}
 
+	// CMS enforces the signature threshold from the authenticated admin count.
+	authenticatedAdmins, _, err := keyProtectCryptoUnitAPI.adminCounts(cryptoUnitID)
+	if err != nil {
+		return err
+	}
+	sdkHeaders["Authenticated-Admin-Count"] = strconv.Itoa(authenticatedAdmins)
+
 	// Call the bridge function
 	err = callAddUser(
 		sessionID,
@@ -863,8 +875,34 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) DeleteUserWithContext(ct
 	if err != nil {
 		return err
 	}
+	sess, ok := keyProtectCryptoUnitAPI.sessions.get(cryptoUnitID)
+	if !ok {
+		return fmt.Errorf("not connected to crypto unit %s: call ConnectCryptoUnit first", cryptoUnitID)
+	}
+	sdkHeaders := createHeadersfromContext(ctx, "delete-user", keyProtectCryptoUnitAPI.instanceID)
+	sdkHeaders["Crypto-Unit-ID"] = cryptoUnitID
 
-	err = callDeleteUser(sessionID, username)
+	// The native DeleteUserC export cannot send the Admin-Count headers that CMS
+	// uses to enforce the revocation threshold, so apply the same rules here.
+	thresholds, err := keyProtectCryptoUnitAPI.GetThresholdWithContext(ctx, cryptoUnitID)
+	if err != nil {
+		return fmt.Errorf("failed to get thresholds for crypto unit %s: %w", cryptoUnitID, err)
+	}
+	users, err := keyProtectCryptoUnitAPI.ListUsers(cryptoUnitID)
+	if err != nil {
+		return err
+	}
+	if err := validateDeleteQuorum(users, sess.authUsers, username, thresholds[0].SignatureThreshold, thresholds[0].RevocationThreshold); err != nil {
+		return fmt.Errorf("failed to delete user from crypto unit %s: %w", cryptoUnitID, err)
+	}
+
+	// CMS enforces the revocation threshold from the admin counts, like the CLI.
+	authenticatedAdmins, totalAdmins := countAdmins(users, sess.authUsers)
+	sdkHeaders["Username"] = username
+	sdkHeaders["Admin-Count"] = strconv.Itoa(totalAdmins)
+	sdkHeaders["Authenticated-Admin-Count"] = strconv.Itoa(authenticatedAdmins)
+
+	err = callDeleteUser(sessionID, username, sdkHeaders)
 	if err != nil {
 		return fmt.Errorf("failed to delete user from crypto unit %s: %w", cryptoUnitID, err)
 	}
@@ -1070,6 +1108,12 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 	}
 	sdkHeaders := createHeadersfromContext(ctx, "import-master-key", keyProtectCryptoUnitAPI.instanceID)
 	sdkHeaders["Crypto-Unit-ID"] = cryptoUnitID
+	// CMS enforces the signature threshold from the authenticated admin count.
+	authenticatedAdmins, _, err := keyProtectCryptoUnitAPI.adminCounts(cryptoUnitID)
+	if err != nil {
+		return err
+	}
+	sdkHeaders["Authenticated-Admin-Count"] = strconv.Itoa(authenticatedAdmins)
 	logger.Debug("sdkHeaders for ImportMasterKey = ")
 	for key, val := range sdkHeaders {
 		logger.Debug("    %s: %s", key, val)
@@ -1470,6 +1514,8 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ZeroizeCryptoUnitWithCon
 	for headerName, headerValue := range sdkHeaders {
 		builder.AddHeader(headerName, headerValue)
 	}
+	// Same as the CLI: CMS resets the thresholds on zeroize.
+	builder.AddHeader("Threshold-Enabled", "true")
 
 	request, err := builder.Build()
 	if err != nil {

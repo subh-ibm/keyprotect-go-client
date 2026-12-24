@@ -354,7 +354,12 @@ int AddUserC(uintptr_t session_id,
              const char *headers,
              char **result);
 
-int DeleteUserC(uintptr_t session_id, const char *username);
+/**
+ * Delete an HSM user.
+ *
+ * `headers` is a `"KEY=VALUE%KEY2=VALUE2"` string (percent-delimited).
+ */
+int DeleteUserC(uintptr_t session_id, const char *username, const char *headers);
 
 /**
  * Generate an RSA key pair locally (no active session required).

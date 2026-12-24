@@ -62,10 +62,22 @@ func validateMasterKeyPartsSpec(mKeySpec *MasterKeyPartsSpec) error {
 		return fmt.Errorf("array of Keysharefiles cannot be less than 2")
 	}
 	for i, keyShareFile := range mKeySpec.KeyShareFiles {
-		parts := strings.Split(keyShareFile, "#")
+		// SplitN keeps any '#' inside the passphrase intact.
+		parts := strings.SplitN(keyShareFile, "#", 2)
 		filePath := parts[0]
 		if err := validateFileSyntax(filePath); err != nil {
 			return fmt.Errorf("KeyShareFiles[%d]: invalid path: %w", i, err)
+		}
+		if n := len(filePath); n < KeyshareFilePathMinLength || n > KeyshareFilePathMaxLength {
+			return fmt.Errorf("KeyShareFiles[%d]: file path length must be between %d and %d characters, got %d",
+				i, KeyshareFilePathMinLength, KeyshareFilePathMaxLength, n)
+		}
+		if len(parts) < 2 {
+			return fmt.Errorf("KeyShareFiles[%d]: passphrase is required, expected format \"file#passphrase\"", i)
+		}
+		if n := len(parts[1]); n < KeysharePassphraseMinLength || n > KeysharePassphraseMaxLength {
+			return fmt.Errorf("KeyShareFiles[%d]: passphrase length must be between %d and %d characters",
+				i, KeysharePassphraseMinLength, KeysharePassphraseMaxLength)
 		}
 		if err := checkFileExists(filePath); err != nil && mKeySpec.Exists {
 			return fmt.Errorf("KeyShareFiles[%d]: invalid file specified: %w", i, err)
@@ -163,6 +175,49 @@ func validateThresholdAdminCount(users []UserInfo, signatureThreshold, revocatio
 			totalAdmins, needed, signatureThreshold, revocationThreshold)
 	}
 
+	return nil
+}
+
+// countAdmins returns the number of admins in users that are authenticated on
+// the session (authenticatedUsers) and the total number of admins.
+func countAdmins(users []UserInfo, authenticatedUsers []string) (authenticatedAdmins, totalAdmins int) {
+	for _, u := range users {
+		if u.Permissions != AdminPermission {
+			continue
+		}
+		totalAdmins++
+		for _, a := range authenticatedUsers {
+			if a == u.Username {
+				authenticatedAdmins++
+				break
+			}
+		}
+	}
+	return authenticatedAdmins, totalAdmins
+}
+
+// validateDeleteQuorum applies the CMS user-delete rules on the client side,
+// because the native DeleteUserC export cannot carry the Admin-Count headers:
+// the authenticated admins must reach the revocation threshold and, when an
+// admin is removed, the remaining admins must still reach the larger threshold.
+func validateDeleteQuorum(users []UserInfo, authenticatedUsers []string, username string, signatureThreshold, revocationThreshold int) error {
+	if revocationThreshold <= 0 {
+		return nil
+	}
+	authenticatedAdmins, totalAdmins := countAdmins(users, authenticatedUsers)
+	if authenticatedAdmins < revocationThreshold {
+		return fmt.Errorf("insufficient authenticated admins: revocation-threshold requires %d, got %d",
+			revocationThreshold, authenticatedAdmins)
+	}
+	for _, u := range users {
+		if u.Username == username && u.Permissions == AdminPermission {
+			needed := max(signatureThreshold, revocationThreshold)
+			if totalAdmins-1 < needed {
+				return fmt.Errorf("cannot remove admin: remaining count (%d) < required threshold (%d)", totalAdmins-1, needed)
+			}
+			break
+		}
+	}
 	return nil
 }
 
