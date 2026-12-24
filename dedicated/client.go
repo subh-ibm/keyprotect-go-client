@@ -1121,6 +1121,13 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 	if err != nil {
 		return err
 	}
+	signatureThreshold, err := keyProtectCryptoUnitAPI.signatureThreshold(ctx, cryptoUnitID)
+	if err != nil {
+		return err
+	}
+	if err := validateSignatureQuorum(authenticatedAdmins, signatureThreshold); err != nil {
+		return fmt.Errorf("cannot import master key into crypto unit %s: %w", cryptoUnitID, err)
+	}
 	sdkHeaders["Authenticated-Admin-Count"] = strconv.Itoa(authenticatedAdmins)
 	logger.Debug("sdkHeaders for ImportMasterKey = ")
 	for key, val := range sdkHeaders {

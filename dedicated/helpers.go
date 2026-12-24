@@ -943,16 +943,24 @@ func rotateMasterKey(ctx context.Context, ops mbkOps, logger core.Logger, cuID, 
 	}
 	skipValidation := plan.syncMode || incompleteRetry
 
+	// The authenticated admins must reach the signature threshold. Check it
+	// before the preflight so that a failure does not lock the unit.
+	adminCount, err := ops.authenticatedAdmins(cuID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to retrieve authenticated admin count: %w", err)
+	}
+	threshold, err := ops.signatureThreshold(ctx, cuID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateSignatureQuorum(adminCount, threshold); err != nil {
+		return nil, fmt.Errorf("cannot rotate master key of crypto unit %s: %w", cuID, err)
+	}
+
 	// Step 0: preflight. CMS validates the import gate and locks the unit
 	// (is_import_successful=FALSE, allow_import=FALSE) before any HSM write.
 	if _, err := ops.rotateRecord(ctx, cuID, rotateMBKRequest{SkipValidation: skipValidation, BaseRotationCount: baseRotationCount}); err != nil {
 		return nil, err
-	}
-
-	adminCount, err := ops.authenticatedAdmins(cuID)
-	if err != nil {
-		abortRotation(ctx, ops, logger, cuID)
-		return nil, fmt.Errorf("failed to retrieve authenticated admin count: %w", err)
 	}
 
 	// Step 1: import the new key into the target backup slot. Nothing has been
@@ -1217,6 +1225,15 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) authenticatedAdmins(cryp
 		return 0, err
 	}
 	return countAuthenticatedAdmins(users, sess.Username), nil
+}
+
+// signatureThreshold returns the signature threshold of the crypto unit.
+func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) signatureThreshold(ctx context.Context, cryptoUnitID string) (int, error) {
+	thresholds, err := keyProtectCryptoUnitAPI.GetThresholdWithContext(ctx, cryptoUnitID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to get thresholds for crypto unit %s: %w", cryptoUnitID, err)
+	}
+	return thresholds[0].SignatureThreshold, nil
 }
 
 // masterKeyRequest calls /api/v1/crypto_units/{id}/master_key<suffix> and

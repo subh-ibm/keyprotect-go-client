@@ -2002,6 +2002,69 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 			assert.Nil(t, err)
 		}
 	})
+
+	// reconnect replaces the session of a unit. With quorum=false only ADMIN is
+	// authenticated (1 admin), with quorum=true ADMIN and ADMIN2 are (2 admins).
+	reconnect := func(t *testing.T, id string, quorum bool) {
+		t.Helper()
+		_ = client.Disconnect(id)
+		loginSpec := keyprotect_dedicated.LoginSpec{
+			KeyFile:      "signature.key",
+			CryptoUnitID: id,
+			Port:         443,
+			Username:     "ADMIN",
+		}
+		if quorum {
+			loginSpec.AdditionalAuths = []keyprotect_dedicated.AuthSpec{{Username: "ADMIN2", KeyFile: "admin1.key"}}
+		}
+		require.NoError(t, client.CreateCryptoUnitSession(&loginSpec), "crypto unit %s", id)
+	}
+
+	// 1. mbk_below_signature_threshold
+	// The signature threshold is 2, but only ADMIN is authenticated. Importing
+	// and rotating the Master Key must be refused on the client side, before
+	// anything is locked or written: the CMS record stays exactly as it was.
+	t.Run("mbk_below_signature_threshold", func(t *testing.T) {
+		for _, cu := range units.CryptoUnits {
+			reconnect(t, cu.ID, false)
+			before := mustMBKState(t, client, cu.ID)
+			spec := generateRotationSpec(t, client, cu.ID, "mbk-thr-low")
+
+			err := client.ImportMasterKeyWithContext(context.Background(), cu.ID, spec)
+			require.Error(t, err, "crypto unit %s", cu.ID)
+			assert.Contains(t, err.Error(), "signature-threshold requires 2, got 1")
+
+			res, err := client.RotateMasterKeyWithContext(context.Background(), cu.ID, spec)
+			require.Error(t, err, "crypto unit %s", cu.ID)
+			assert.Nil(t, res)
+			assert.Contains(t, err.Error(), "signature-threshold requires 2, got 1")
+
+			after := mustMBKState(t, client, cu.ID)
+			assert.Equal(t, before.RotationCount, after.RotationCount, "crypto unit %s", cu.ID)
+			assert.Equal(t, *before.HashedMBK, *after.HashedMBK, "crypto unit %s", cu.ID)
+			assert.Equal(t, before.AllowImport, after.AllowImport, "the unit must not be locked, crypto unit %s", cu.ID)
+		}
+	})
+
+	// 2. mbk_rotate_meets_signature_threshold
+	// ADMIN and ADMIN2 are both authenticated (2 admins = the signature
+	// threshold), so the rotation is accepted and commits one rotation.
+	t.Run("mbk_rotate_meets_signature_threshold", func(t *testing.T) {
+		for _, cu := range units.CryptoUnits {
+			reconnect(t, cu.ID, true)
+			before := mustMBKState(t, client, cu.ID)
+			spec := generateRotationSpec(t, client, cu.ID, "mbk-thr-ok")
+
+			res, err := client.RotateMasterKeyWithContext(context.Background(), cu.ID, spec)
+			require.NoError(t, err, "crypto unit %s", cu.ID)
+			require.NotNil(t, res)
+			assert.Equal(t, before.RotationCount+1, res.RotationCount, "crypto unit %s", cu.ID)
+
+			after := mustMBKState(t, client, cu.ID)
+			assert.Equal(t, res.NewHashedMBK, *after.HashedMBK, "crypto unit %s", cu.ID)
+			assert.Equal(t, res.RotationCount, after.RotationCount, "crypto unit %s", cu.ID)
+		}
+	})
 }
 
 // TestCryptoUnitDetails tests retrieving detailed information from crypto units

@@ -221,6 +221,18 @@ func validateDeleteQuorum(users []UserInfo, authenticatedUsers []string, usernam
 	return nil
 }
 
+// validateSignatureQuorum applies the CMS master key rule on the client side:
+// the admins authenticated on the session must reach the signature threshold
+// before a master key is imported or rotated. A threshold of 0 (not
+// configured) is left to the management service to reject.
+func validateSignatureQuorum(authenticatedAdmins, signatureThreshold int) error {
+	if signatureThreshold > 0 && authenticatedAdmins < signatureThreshold {
+		return fmt.Errorf("insufficient authenticated admins: signature-threshold requires %d, got %d",
+			signatureThreshold, authenticatedAdmins)
+	}
+	return nil
+}
+
 // checkFileExists returns an error if the file at path does not exist or
 // cannot be stat'd. Use this when the caller asserts the file must already
 // be present (e.g. MasterKeyPartsSpec.Exists = true).

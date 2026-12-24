@@ -742,6 +742,8 @@ type mbkOps interface {
 	listSlots(cuID string) (map[int]string, time.Time, error)
 	// authenticatedAdmins returns the number of authenticated admins of the session.
 	authenticatedAdmins(cuID string) (int, error)
+	// signatureThreshold returns the signature threshold of the unit.
+	signatureThreshold(ctx context.Context, cuID string) (int, error)
 }
 
 // Native-call headers read by the management service on a master key import.
