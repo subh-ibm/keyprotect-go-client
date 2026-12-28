@@ -240,10 +240,11 @@ sending `Authenticated-Admin-Count` and per-slot `MBK-Slot` headers to the manag
 - The crypto unit must be connected with enough authenticated admins to satisfy its signature threshold
   (see `CreateCryptoUnitSession` and `LoginSpec.AdditionalAuths`). The threshold is validated client-side before
   importing; a threshold of `0` (not configured) is left to the management service to reject.
-- `ImportMasterKeyWithContext` currently imports into slots `8` and `3` regardless of `MasterKeyPartsSpec.SlotNo`
-  and does not automatically seed the management service record. Use `SyncMasterKeyRecord` /
-  `SyncMasterKeyRecordOnCryptoUnits` to seed the record when `HashedMBK` is nil or empty.
-- `ImportMasterKeyToCryptoUnits` still treats `ErrMBKSeedFailed` as a warning (logs it without returning an error).
+- When `MasterKeyPartsSpec.SlotNo` is `0` (unset) or `3`, `ImportMasterKeyWithContext` imports into slots `8` and `3`
+  and then seeds the management service record. If only the seeding fails, the returned error wraps
+  `ErrMBKSeedFailed`; run `SyncMasterKeyRecord` to seed the record. Any other `SlotNo` imports into that slot only and
+  does not seed. A negative `SlotNo` is rejected.
+- `ImportMasterKeyToCryptoUnits` treats `ErrMBKSeedFailed` as a warning (logs it without returning an error).
 - Import detaches from caller context cancellation while keeping context values (auth tokens, headers) so in-flight
   HSM writes are not interrupted.
 

@@ -1192,6 +1192,8 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) importKey(ctx context.Co
 		action = "rotate-master-key"
 	}
 	headers := copyHeaders(createHeadersfromContext(ctx, action, keyProtectCryptoUnitAPI.instanceID))
+	// The service requires the MBK-Slot header to match the slot being written.
+	headers["MBK-Slot"] = strconv.Itoa(slot)
 	if authenticatedAdmins > 0 {
 		headers[headerAuthenticatedAdminCount] = strconv.Itoa(authenticatedAdmins)
 	}
@@ -1216,15 +1218,8 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) listSlots(cryptoUnitID s
 
 // authenticatedAdmins returns how many admins authenticated on the session of the unit.
 func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) authenticatedAdmins(cryptoUnitID string) (int, error) {
-	sess, ok := keyProtectCryptoUnitAPI.sessions.get(cryptoUnitID)
-	if !ok {
-		return 0, fmt.Errorf("not connected to crypto unit %s: call CreateCryptoUnitSession first", cryptoUnitID)
-	}
-	users, err := keyProtectCryptoUnitAPI.ListUsers(cryptoUnitID)
-	if err != nil {
-		return 0, err
-	}
-	return countAuthenticatedAdmins(users, sess.Username), nil
+	authenticated, _, err := keyProtectCryptoUnitAPI.adminCounts(cryptoUnitID)
+	return authenticated, err
 }
 
 // signatureThreshold returns the signature threshold of the crypto unit.

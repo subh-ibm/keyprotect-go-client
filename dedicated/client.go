@@ -1109,13 +1109,20 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 	if len(request.KeyShareFiles) == 0 {
 		return fmt.Errorf("KeyShareFiles is required and cannot be empty")
 	}
+	if request.SlotNo < 0 {
+		return fmt.Errorf("SlotNo must be non-negative")
+	}
+
+	// Default SlotNo to 3 if not set
+	slotNo := request.SlotNo
+	if slotNo == 0 {
+		slotNo = MBKSlotActive
+	}
 
 	sessionID, err := keyProtectCryptoUnitAPI.getSessionID(cryptoUnitID)
 	if err != nil {
 		return err
 	}
-	sdkHeaders := createHeadersfromContext(ctx, "import-master-key", keyProtectCryptoUnitAPI.instanceID)
-	sdkHeaders["Crypto-Unit-ID"] = cryptoUnitID
 	// CMS enforces the signature threshold from the authenticated admin count.
 	authenticatedAdmins, _, err := keyProtectCryptoUnitAPI.adminCounts(cryptoUnitID)
 	if err != nil {
@@ -1128,12 +1135,6 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 	if err := validateSignatureQuorum(authenticatedAdmins, signatureThreshold); err != nil {
 		return fmt.Errorf("cannot import master key into crypto unit %s: %w", cryptoUnitID, err)
 	}
-	sdkHeaders["Authenticated-Admin-Count"] = strconv.Itoa(authenticatedAdmins)
-	logger.Debug("sdkHeaders for ImportMasterKey = ")
-	for key, val := range sdkHeaders {
-		logger.Debug("    %s: %s", key, val)
-	}
-
 	// Join the KeyShareFiles slice to comma-separated string
 	keyspec := strings.Join(request.KeyShareFiles, ",")
 
@@ -1146,32 +1147,23 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) ImportMasterKeyWithConte
 			}
 		}
 	}
-	// The key is imported to the backup slot first and then to the main slot
-	// (matching the CLI behaviour).
-	slots := []int{backupMasterKeySlot, mainMasterKeySlot}
-
-	// Headers common to every slot import are copied once; only MBK-Slot varies.
-	slotHeaders := make(map[string]string, len(sdkHeaders)+1)
-	for k, v := range sdkHeaders {
-		slotHeaders[k] = v
+	// Slot 3: import into the backup slot, then the active slot, then seed the
+	// record (matching the CLI behaviour).
+	if slotNo == MBKSlotActive {
+		logger.Debug("importing master key into crypto unit %s", cryptoUnitID)
+		return importMasterKeyAndSeed(ctx, keyProtectCryptoUnitAPI, cryptoUnitID, keyspec)
 	}
 
-	for _, slot := range slots {
-		// The service requires the MBK-Slot header to match the slot being written.
-		slotHeaders["MBK-Slot"] = strconv.Itoa(slot)
-
-		// Pass the comma-separated string to the C func
-		err = callImportMasterKey(
-			sessionID,
-			keyspec, // Pass as comma-separated: "file1.key#pwd1,file2.key#pwd2,file3.key#pwd3"
-			slot,
-			slotHeaders,
-		)
-		if err != nil {
-			return wrapError(err, fmt.Sprintf("failed to import Master Key into slot %d for crypto unit %s", slot, cryptoUnitID))
-		}
+	// Any other slot: import into that slot only, without seeding.
+	sdkHeaders := createHeadersfromContext(ctx, "import-master-key", keyProtectCryptoUnitAPI.instanceID)
+	sdkHeaders["Crypto-Unit-ID"] = cryptoUnitID
+	sdkHeaders["Authenticated-Admin-Count"] = strconv.Itoa(authenticatedAdmins)
+	// The service requires the MBK-Slot header to match the slot being written.
+	sdkHeaders["MBK-Slot"] = strconv.Itoa(slotNo)
+	logger.Debug("importing master key into slot %d of crypto unit %s", slotNo, cryptoUnitID)
+	if err := callImportMasterKey(sessionID, keyspec, slotNo, sdkHeaders); err != nil {
+		return wrapError(err, fmt.Sprintf("failed to import Master Key into slot %d for crypto unit %s", slotNo, cryptoUnitID))
 	}
-
 	return nil
 }
 
