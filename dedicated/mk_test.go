@@ -57,29 +57,17 @@ not a row
 	assert.Error(t, err)
 }
 
-func TestCountAuthenticatedAdmins(t *testing.T) {
-	users := []UserInfo{
-		{Username: "ADMIN1", Permissions: AdminPermission},
-		{Username: "ADMIN2", Permissions: AdminPermission},
-		{Username: "KMS", Permissions: 0x1},
-		{Username: "ADMIN3", Permissions: AdminPermission},
-	}
-	assert.Equal(t, 2, countAuthenticatedAdmins(users, "ADMIN1, ADMIN3"))
-	assert.Equal(t, 1, countAuthenticatedAdmins(users, "ADMIN2,KMS"))
-	assert.Equal(t, 0, countAuthenticatedAdmins(users, ""))
-}
-
 func TestPlanRotation(t *testing.T) {
-	locked := CryptoUnitMBKState{RotationCount: 1, AllowImport: boolPtr(false), IsImportSuccessful: boolPtr(false)}
+	locked := CryptoUnitMKState{RotationCount: 1, AllowImport: boolPtr(false), IsImportSuccessful: boolPtr(false)}
 
 	t.Run("equal counts", func(t *testing.T) {
-		p, err := planRotation([]string{"a", "b"}, map[string]CryptoUnitMBKState{"a": {RotationCount: 2}, "b": {RotationCount: 2}})
+		p, err := planRotation([]string{"a", "b"}, map[string]CryptoUnitMKState{"a": {RotationCount: 2}, "b": {RotationCount: 2}})
 		require.NoError(t, err)
 		assert.False(t, p.syncMode)
 		assert.False(t, p.singlePartial)
 	})
 	t.Run("differing counts pick the highest as leader", func(t *testing.T) {
-		p, err := planRotation([]string{"a", "b", "c"}, map[string]CryptoUnitMBKState{
+		p, err := planRotation([]string{"a", "b", "c"}, map[string]CryptoUnitMKState{
 			"a": {RotationCount: 1}, "b": {RotationCount: 3}, "c": {RotationCount: 2},
 		})
 		require.NoError(t, err)
@@ -87,13 +75,13 @@ func TestPlanRotation(t *testing.T) {
 		assert.Equal(t, 3, p.leader.RotationCount)
 	})
 	t.Run("single locked unit", func(t *testing.T) {
-		p, err := planRotation([]string{"a"}, map[string]CryptoUnitMBKState{"a": locked})
+		p, err := planRotation([]string{"a"}, map[string]CryptoUnitMKState{"a": locked})
 		require.NoError(t, err)
 		assert.True(t, p.singlePartial)
 		assert.False(t, p.syncMode)
 	})
 	t.Run("locked unit among several is not single-partial", func(t *testing.T) {
-		p, err := planRotation([]string{"a", "b"}, map[string]CryptoUnitMBKState{"a": locked, "b": locked})
+		p, err := planRotation([]string{"a", "b"}, map[string]CryptoUnitMKState{"a": locked, "b": locked})
 		require.NoError(t, err)
 		assert.False(t, p.singlePartial)
 	})
@@ -104,19 +92,19 @@ func TestPlanRotation(t *testing.T) {
 	})
 }
 
-func TestValidateRotateSpec(t *testing.T) {
-	_, err := validateRotateSpec(nil)
+func TestValidateKeyShareFiles(t *testing.T) {
+	_, err := validateKeyShareFiles(nil)
 	assert.Error(t, err)
-	_, err = validateRotateSpec(&MasterKeyPartsSpec{})
+	_, err = validateKeyShareFiles(&MasterKeyPartsSpec{})
 	assert.Error(t, err)
-	_, err = validateRotateSpec(&MasterKeyPartsSpec{KeyShareFiles: []string{"/does/not/exist.key#pw"}})
+	_, err = validateKeyShareFiles(&MasterKeyPartsSpec{KeyShareFiles: []string{"/does/not/exist.key#pw"}})
 	assert.Error(t, err)
 
 	dir := t.TempDir()
 	f1, f2 := dir+"/a.key", dir+"/b.key"
 	require.NoError(t, os.WriteFile(f1, []byte("x"), 0o600))
 	require.NoError(t, os.WriteFile(f2, []byte("y"), 0o600))
-	spec, err := validateRotateSpec(&MasterKeyPartsSpec{KeyShareFiles: []string{f1 + "#pw", f2 + "#pw2"}})
+	spec, err := validateKeyShareFiles(&MasterKeyPartsSpec{KeyShareFiles: []string{f1 + "#pw", f2 + "#pw2"}})
 	require.NoError(t, err)
 	assert.Equal(t, f1+"#pw,"+f2+"#pw2", spec)
 
@@ -137,7 +125,7 @@ func TestValidateRotateSpec(t *testing.T) {
 		{"single share", []string{f1 + "#pw"}, "less than 2"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := validateRotateSpec(&MasterKeyPartsSpec{KeyShareFiles: tt.files})
+			_, err := validateKeyShareFiles(&MasterKeyPartsSpec{KeyShareFiles: tt.files})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.errMsg)
 		})
@@ -168,8 +156,8 @@ func TestRotateAndSyncRecordRequests(t *testing.T) {
 	})
 
 	base := 2
-	resp, err := api.rotateRecord(context.Background(), "cu-1", rotateMBKRequest{
-		NewHashedMBK: "H", SlotHashes: map[string]string{"3": "H"}, SkipValidation: true, BaseRotationCount: &base,
+	resp, err := api.rotateRecord(context.Background(), "cu-1", rotateMKRequest{
+		NewHashedMK: "H", SlotHashes: map[int]string{3: "H"}, SkipValidation: true, BaseRotationCount: &base,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "/api/v1/crypto_units/cu-1/master_key/rotate", gotPath)
@@ -177,23 +165,43 @@ func TestRotateAndSyncRecordRequests(t *testing.T) {
 	assert.Equal(t, true, gotBody["skipValidation"])
 	assert.EqualValues(t, 2, gotBody["baseRotationCount"])
 	assert.NotContains(t, gotBody, "aborted")
-	assert.Equal(t, rotateMBKResponse{RotationCount: 4, TargetBackupSlot: 8, NewHashedMBK: "H"}, *resp)
+	assert.Equal(t, rotateMKResponse{RotationCount: 4, TargetBackupSlot: 8, NewHashedMK: "H"}, *resp)
 
-	_, err = api.rotateRecord(context.Background(), "cu-1", rotateMBKRequest{Aborted: true})
+	_, err = api.rotateRecord(context.Background(), "cu-1", rotateMKRequest{Aborted: true})
 	require.NoError(t, err)
 	assert.Equal(t, true, gotBody["aborted"])
 	assert.NotContains(t, gotBody, "baseRotationCount")
 
+	count := 4
 	sync, err := api.syncRecord(context.Background(), "cu-1", recordSyncRequest{
 		Scenario: recordSyncScenarioRepair, SlotHashes: map[int]string{3: "H"},
-		GenerationDate: time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC), RotationCount: 4, OldHashedMBK: "O",
+		GenerationDate: time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC), RotationCount: &count, OldHashedMK: "O",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "/api/v1/crypto_units/cu-1/master_key/record/sync", gotPath)
 	assert.EqualValues(t, 1, gotBody["scenario"])
 	assert.Equal(t, map[string]any{"3": "H"}, gotBody["slotHashes"])
+	assert.EqualValues(t, 4, gotBody["rotationCount"])
 	assert.Equal(t, "O", gotBody["oldHashedMBK"])
 	assert.Equal(t, "done", sync.Message)
+
+	// A rotation count of 0 is valid for the repair scenario and must be sent.
+	zero := 0
+	_, err = api.syncRecord(context.Background(), "cu-1", recordSyncRequest{
+		Scenario: recordSyncScenarioRepair, SlotHashes: map[int]string{3: "H"},
+		GenerationDate: time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC), RotationCount: &zero, OldHashedMK: "O",
+	})
+	require.NoError(t, err)
+	assert.Contains(t, gotBody, "rotationCount")
+	assert.EqualValues(t, 0, gotBody["rotationCount"])
+
+	// The seed scenario does not send a rotation count.
+	_, err = api.syncRecord(context.Background(), "cu-1", recordSyncRequest{
+		Scenario: recordSyncScenarioSeed, SlotHashes: map[int]string{3: "H"},
+		GenerationDate: time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	assert.NotContains(t, gotBody, "rotationCount")
 }
 
 func TestCopyHeadersDoesNotMutateInput(t *testing.T) {
@@ -209,8 +217,8 @@ func TestRotateRecord_EmptyBodySucceeds(t *testing.T) {
 		api := newTestAPI(t, func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(status)
 		})
-		resp, err := api.rotateRecord(context.Background(), "cu-1", rotateMBKRequest{})
+		resp, err := api.rotateRecord(context.Background(), "cu-1", rotateMKRequest{})
 		require.NoError(t, err, "status %d", status)
-		assert.Equal(t, rotateMBKResponse{}, *resp)
+		assert.Equal(t, rotateMKResponse{}, *resp)
 	}
 }

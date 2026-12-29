@@ -769,13 +769,13 @@ func targetBackupSlot(rotationCount int) int {
 
 // isFreshRotationState reports allow_import=false AND is_import_successful=false:
 // the preflight lock is set but no rotation was committed.
-func isFreshRotationState(s CryptoUnitMBKState) bool {
+func isFreshRotationState(s CryptoUnitMKState) bool {
 	return s.AllowImport != nil && !*s.AllowImport &&
 		s.IsImportSuccessful != nil && !*s.IsImportSuccessful
 }
 
 // isImportSuccessfulOrNil reports is_import_successful is NULL or true.
-func isImportSuccessfulOrNil(s CryptoUnitMBKState) bool {
+func isImportSuccessfulOrNil(s CryptoUnitMKState) bool {
 	return s.IsImportSuccessful == nil || *s.IsImportSuccessful
 }
 
@@ -795,10 +795,10 @@ func parseSlotHashes(raw string) (map[int]string, time.Time, error) {
 			continue
 		}
 		hashes[slot] = key.KeyCheckValue
-		if slot == MBKSlotActive {
+		if slot == mainMasterKeySlot {
 			generationDate, err := time.Parse(hsmGenerationDateLayout, key.GenerationDate)
 			if err != nil {
-				return nil, time.Time{}, fmt.Errorf("failed to parse slot %d generation date %q: %w", MBKSlotActive, key.GenerationDate, err)
+				return nil, time.Time{}, fmt.Errorf("failed to parse slot %d generation date %q: %w", mainMasterKeySlot, key.GenerationDate, err)
 			}
 			activeSlotGenerationDate = generationDate
 		}
@@ -809,31 +809,10 @@ func parseSlotHashes(raw string) (map[int]string, time.Time, error) {
 	return hashes, activeSlotGenerationDate, nil
 }
 
-// countAuthenticatedAdmins counts the users of the session that hold the admin
-// permission. authenticated is the comma-joined user list of the session.
-func countAuthenticatedAdmins(users []UserInfo, authenticated string) int {
-	names := map[string]struct{}{}
-	for _, n := range strings.Split(authenticated, ",") {
-		if n = strings.TrimSpace(n); n != "" {
-			names[n] = struct{}{}
-		}
-	}
-	count := 0
-	for _, u := range users {
-		if u.Permissions != AdminPermission {
-			continue
-		}
-		if _, ok := names[u.Username]; ok {
-			count++
-		}
-	}
-	return count
-}
-
 // planRotation decides how to rotate the given units from their states. It
 // fails if a unit has no state, because a zero state would be planned as a
 // unit that was never rotated.
-func planRotation(ids []string, states map[string]CryptoUnitMBKState) (rotationPlan, error) {
+func planRotation(ids []string, states map[string]CryptoUnitMKState) (rotationPlan, error) {
 	var plan rotationPlan
 	if len(ids) == 0 {
 		return plan, nil
@@ -877,7 +856,7 @@ func copyHeaders(in map[string]string) map[string]string {
 
 // seedMasterKeyRecord reads the slot hashes from the HSM and seeds the database
 // record of the unit (scenario 2). rotation_count is not touched by CMS.
-func seedMasterKeyRecord(ctx context.Context, ops mbkOps, cuID string) (*recordSyncResponse, error) {
+func seedMasterKeyRecord(ctx context.Context, ops mkOps, cuID string) (*recordSyncResponse, error) {
 	hashes, genDate, err := ops.listSlots(cuID)
 	if err != nil {
 		return nil, fmt.Errorf("list slots for crypto unit %s: %w", cuID, err)
@@ -892,8 +871,8 @@ func seedMasterKeyRecord(ctx context.Context, ops mbkOps, cuID string) (*recordS
 // abortRotation releases the preflight lock (allow_import=TRUE) after a failure
 // where nothing was written to the HSM. A failure to release is only logged,
 // because the primary error is the one the caller needs.
-func abortRotation(ctx context.Context, ops mbkOps, logger core.Logger, cuID string) {
-	if _, err := ops.rotateRecord(ctx, cuID, rotateMBKRequest{Aborted: true}); err != nil {
+func abortRotation(ctx context.Context, ops mkOps, logger core.Logger, cuID string) {
+	if _, err := ops.rotateRecord(ctx, cuID, rotateMKRequest{Aborted: true}); err != nil {
 		logger.Warn("failed to reset the import lock of crypto unit %s: %s", cuID, err)
 	}
 }
@@ -906,7 +885,7 @@ func abortRotation(ctx context.Context, ops mbkOps, logger core.Logger, cuID str
 //
 // state is the unit's Master Key state read before any unit was touched, plan
 // the path chosen for all units, and cuCount the number of units being rotated.
-func rotateMasterKey(ctx context.Context, ops mbkOps, logger core.Logger, cuID, keyspec string, state CryptoUnitMBKState, plan rotationPlan, cuCount int) (*MBKRotationResult, error) {
+func rotateMasterKey(ctx context.Context, ops mkOps, logger core.Logger, cuID, keyspec string, state CryptoUnitMKState, plan rotationPlan, cuCount int) (*MKRotationResult, error) {
 	// In sync mode every unit behaves as if its count were leaderCount-1, so
 	// that all units land on exactly leaderCount.
 	current := state
@@ -923,16 +902,16 @@ func rotateMasterKey(ctx context.Context, ops mbkOps, logger core.Logger, cuID, 
 	if plan.singlePartial {
 		hashes, _, err := ops.listSlots(cuID)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrMBKRotationIncomplete, err)
+			return nil, fmt.Errorf("%w: %w", ErrMKRotationIncomplete, err)
 		}
-		activeHash, backupHash := hashes[MBKSlotActive], hashes[target]
+		activeHash, backupHash := hashes[mainMasterKeySlot], hashes[target]
 		if activeHash != "" && backupHash != "" && activeHash == backupHash {
 			// Rotation completed on the HSM but the DB was not updated.
-			return nil, ErrMBKRecordSyncRequired
+			return nil, ErrMKRecordSyncRequired
 		}
 		// Rotation did not complete on the HSM: release the lock, ask for a re-run.
 		abortRotation(ctx, ops, logger, cuID)
-		return nil, ErrMBKRotationIncomplete
+		return nil, ErrMKRotationIncomplete
 	}
 
 	// An earlier rotation failed and the operator unlocked a retry: the partial
@@ -949,17 +928,13 @@ func rotateMasterKey(ctx context.Context, ops mbkOps, logger core.Logger, cuID, 
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve authenticated admin count: %w", err)
 	}
-	threshold, err := ops.signatureThreshold(ctx, cuID)
-	if err != nil {
+	if err := checkSignatureQuorum(ctx, ops, cuID, adminCount, "rotate master key of"); err != nil {
 		return nil, err
-	}
-	if err := validateSignatureQuorum(adminCount, threshold); err != nil {
-		return nil, fmt.Errorf("cannot rotate master key of crypto unit %s: %w", cuID, err)
 	}
 
 	// Step 0: preflight. CMS validates the import gate and locks the unit
 	// (is_import_successful=FALSE, allow_import=FALSE) before any HSM write.
-	if _, err := ops.rotateRecord(ctx, cuID, rotateMBKRequest{SkipValidation: skipValidation, BaseRotationCount: baseRotationCount}); err != nil {
+	if _, err := ops.rotateRecord(ctx, cuID, rotateMKRequest{SkipValidation: skipValidation, BaseRotationCount: baseRotationCount}); err != nil {
 		return nil, err
 	}
 
@@ -972,28 +947,28 @@ func rotateMasterKey(ctx context.Context, ops mbkOps, logger core.Logger, cuID, 
 
 	// Step 2: import the same key into the active slot. On failure the HSM is
 	// partial (backup slot new, active slot old) and the lock stays.
-	if err := ops.importKey(ctx, cuID, keyspec, MBKSlotActive, adminCount, true); err != nil {
+	if err := ops.importKey(ctx, cuID, keyspec, mainMasterKeySlot, adminCount, true); err != nil {
 		detail := ""
 		if hashes, _, listErr := ops.listSlots(cuID); listErr == nil {
 			if backupHash, ok := hashes[target]; ok {
 				active := "not present"
-				if activeHash, ok := hashes[MBKSlotActive]; ok {
+				if activeHash, ok := hashes[mainMasterKeySlot]; ok {
 					active = activeHash
 				}
 				detail = fmt.Sprintf(" (backup slot %d holds the new master key hash=%s, active slot: %s)", target, backupHash, active)
 			}
 		}
-		return nil, fmt.Errorf("%w: the new master key was stored but could not be activated %s: %w", ErrMBKRotationIncomplete, detail, err)
+		return nil, fmt.Errorf("%w: the new master key was stored but could not be activated %s: %w", ErrMKRotationIncomplete, detail, err)
 	}
 
 	// Step 3: read back the slot hashes.
 	hashes, _, err := ops.listSlots(cuID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrMBKRotationIncomplete, err)
+		return nil, fmt.Errorf("%w: %w", ErrMKRotationIncomplete, err)
 	}
-	newHash, ok := hashes[MBKSlotActive]
+	newHash, ok := hashes[mainMasterKeySlot]
 	if !ok {
-		return nil, fmt.Errorf("%w: slot %d not found after import", ErrMBKRotationIncomplete, MBKSlotActive)
+		return nil, fmt.Errorf("%w: slot %d not found after import", ErrMKRotationIncomplete, mainMasterKeySlot)
 	}
 
 	// Step 4: the active key must match one of the backup slots.
@@ -1005,17 +980,13 @@ func rotateMasterKey(ctx context.Context, ops mbkOps, logger core.Logger, cuID, 
 		}
 	}
 	if !matchesBackupSlot {
-		return nil, fmt.Errorf("%w: the active master key matches no backup slot", ErrMBKRotationIncomplete)
+		return nil, fmt.Errorf("%w: the active master key matches no backup slot", ErrMKRotationIncomplete)
 	}
 
 	// Step 5: commit atomically to the database.
-	slotHashes := make(map[string]string, len(hashes))
-	for slot, slotHash := range hashes {
-		slotHashes[strconv.Itoa(slot)] = slotHash
-	}
-	resp, err := ops.rotateRecord(ctx, cuID, rotateMBKRequest{
-		NewHashedMBK:      newHash,
-		SlotHashes:        slotHashes,
+	resp, err := ops.rotateRecord(ctx, cuID, rotateMKRequest{
+		NewHashedMK:       newHash,
+		SlotHashes:        hashes,
 		SkipValidation:    skipValidation,
 		BaseRotationCount: baseRotationCount,
 	})
@@ -1023,26 +994,26 @@ func rotateMasterKey(ctx context.Context, ops mbkOps, logger core.Logger, cuID, 
 		// With several units the right recovery is to re-run rotate; record-sync
 		// is only correct for a single unit.
 		if cuCount > 1 {
-			return nil, fmt.Errorf("%w: %v", ErrMBKOutOfSync, err)
+			return nil, fmt.Errorf("%w: %v", ErrMKOutOfSync, err)
 		}
-		return nil, fmt.Errorf("%w: %v", ErrMBKRecordSyncRequired, err)
+		return nil, fmt.Errorf("%w: %v", ErrMKRecordSyncRequired, err)
 	}
 	if resp == nil {
-		return nil, fmt.Errorf("%w: the management service returned no response to the rotation commit", ErrMBKRotationIncomplete)
+		return nil, fmt.Errorf("%w: the management service returned no response to the rotation commit", ErrMKRotationIncomplete)
 	}
 
-	return &MBKRotationResult{
+	return &MKRotationResult{
 		CryptoUnitID:     cuID,
 		RotationCount:    resp.RotationCount,
 		TargetBackupSlot: resp.TargetBackupSlot,
-		NewHashedMBK:     resp.NewHashedMBK,
+		NewHashedMK:      resp.NewHashedMK,
 	}, nil
 }
 
 // rotateMasterKeyOnUnits plans the rotation from the states of all units and then
 // rotates them one by one. Like the CLI it stops at the first failing unit and
 // returns the results of the units already rotated.
-func rotateMasterKeyOnUnits(ctx context.Context, ops mbkOps, logger core.Logger, cuIDs []string, keyspec string, states map[string]CryptoUnitMBKState) ([]MBKRotationResult, error) {
+func rotateMasterKeyOnUnits(ctx context.Context, ops mkOps, logger core.Logger, cuIDs []string, keyspec string, states map[string]CryptoUnitMKState) ([]MKRotationResult, error) {
 	plan, err := planRotation(cuIDs, states)
 	if err != nil {
 		return nil, err
@@ -1051,14 +1022,14 @@ func rotateMasterKeyOnUnits(ctx context.Context, ops mbkOps, logger core.Logger,
 		logger.Warn("crypto units are out of sync; rotating all of them onto rotation count %d", plan.leader.RotationCount)
 	}
 
-	results := make([]MBKRotationResult, 0, len(cuIDs))
+	results := make([]MKRotationResult, 0, len(cuIDs))
 	for _, id := range cuIDs {
 		res, err := rotateMasterKey(ctx, ops, logger, id, keyspec, states[id], plan, len(cuIDs))
 		if err != nil {
 			return results, fmt.Errorf("rotate master key of crypto unit %s: %w", id, err)
 		}
 		logger.Info("master key rotated for crypto unit %s: rotation_count=%d, backup_slot=%d, hashed_mk=%s",
-			id, res.RotationCount, res.TargetBackupSlot, res.NewHashedMBK)
+			id, res.RotationCount, res.TargetBackupSlot, res.NewHashedMK)
 		results = append(results, *res)
 	}
 	return results, nil
@@ -1067,20 +1038,20 @@ func rotateMasterKeyOnUnits(ctx context.Context, ops mbkOps, logger core.Logger,
 // syncMasterKeyRecord repairs or seeds the CMS record of one crypto unit from
 // the HSM, as the CLI 'master-key record-sync' does. cuCount is the number of
 // crypto units in the instance: the repair flow only applies to a single unit.
-func syncMasterKeyRecord(ctx context.Context, ops mbkOps, cuID string, state CryptoUnitMBKState, cuCount int) (*RecordSyncResult, error) {
+func syncMasterKeyRecord(ctx context.Context, ops mkOps, cuID string, state CryptoUnitMKState, cuCount int) (*RecordSyncResult, error) {
 	hashes, genDate, err := ops.listSlots(cuID)
 	if err != nil {
 		return nil, err
 	}
-	activeHash, ok := hashes[MBKSlotActive]
+	activeHash, ok := hashes[mainMasterKeySlot]
 	if !ok {
 		return nil, fmt.Errorf("no active master key found in the HSM of crypto unit %s", cuID)
 	}
 
-	// Seed flow: hashed_mbk is NULL. rotation_count and the import flags are
+	// Seed flow: hashed_mk is NULL. rotation_count and the import flags are
 	// not touched.
-	if state.HashedMBK == nil || *state.HashedMBK == "" {
-		if _, ok := hashes[MBKSlotBackup]; !ok {
+	if state.HashedMK == nil || *state.HashedMK == "" {
+		if _, ok := hashes[backupMasterKeySlot]; !ok {
 			return nil, fmt.Errorf("backup master key not found in the HSM of crypto unit %s; the initial master key import may not have completed", cuID)
 		}
 		resp, err := ops.syncRecord(ctx, cuID, recordSyncRequest{
@@ -1097,7 +1068,7 @@ func syncMasterKeyRecord(ctx context.Context, ops mbkOps, cuID string, state Cry
 		return &RecordSyncResult{
 			CryptoUnitID: cuID,
 			Action:       RecordSyncActionSeeded,
-			Message:      fmt.Sprintf("Database seeded. hashed_mk=%s, backup slot=%d. %s", activeHash, MBKSlotBackup, resp.Message),
+			Message:      fmt.Sprintf("Database seeded. hashed_mk=%s, backup slot=%d. %s", activeHash, backupMasterKeySlot, resp.Message),
 		}, nil
 	}
 
@@ -1111,8 +1082,8 @@ func syncMasterKeyRecord(ctx context.Context, ops mbkOps, cuID string, state Cry
 				Scenario:       recordSyncScenarioRepair,
 				SlotHashes:     hashes,
 				GenerationDate: genDate,
-				RotationCount:  state.RotationCount,
-				OldHashedMBK:   *state.HashedMBK,
+				RotationCount:  &state.RotationCount,
+				OldHashedMK:    *state.HashedMK,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("failed to repair the master key record of crypto unit %s in CMS: %w", cuID, err)
@@ -1137,33 +1108,13 @@ func syncMasterKeyRecord(ctx context.Context, ops mbkOps, cuID string, state Cry
 	return &RecordSyncResult{
 		CryptoUnitID: cuID,
 		Action:       RecordSyncActionNoOp,
-		Message:      fmt.Sprintf("No action required: the master key record for crypto unit %s is already up to date (hashed_mk=%s).", cuID, *state.HashedMBK),
+		Message:      fmt.Sprintf("No action required: the master key record for crypto unit %s is already up to date (hashed_mk=%s).", cuID, *state.HashedMK),
 	}, nil
 }
 
-// importMasterKeyAndSeed is the CLI 'master-key import' flow: import into the
-// backup slot (8), then the active slot (3), then seed the database record. A
-// failed seed is returned wrapping ErrMBKSeedFailed; the HSM import has then
-// succeeded and a record-sync repairs the record.
-func importMasterKeyAndSeed(ctx context.Context, ops mbkOps, cuID, keyspec string) error {
-	adminCount, err := ops.authenticatedAdmins(cuID)
-	if err != nil {
-		return wrapError(err, fmt.Sprintf("failed to count authenticated admins of crypto unit %s", cuID))
-	}
-	for _, slot := range []int{MBKSlotBackup, MBKSlotActive} {
-		if err := ops.importKey(ctx, cuID, keyspec, slot, adminCount, false); err != nil {
-			return wrapError(err, fmt.Sprintf("failed to import Master Key into slot %d of crypto unit %s", slot, cuID))
-		}
-	}
-	if _, err := seedMasterKeyRecord(ctx, ops, cuID); err != nil {
-		return fmt.Errorf("crypto unit %s: %w: %w", cuID, ErrMBKSeedFailed, err)
-	}
-	return nil
-}
-
 // rotateRecord calls POST /api/v1/crypto_units/{id}/master_key/rotate.
-func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) rotateRecord(ctx context.Context, cryptoUnitID string, req rotateMBKRequest) (*rotateMBKResponse, error) {
-	var resp rotateMBKResponse
+func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) rotateRecord(ctx context.Context, cryptoUnitID string, req rotateMKRequest) (*rotateMKResponse, error) {
+	var resp rotateMKResponse
 	if err := keyProtectCryptoUnitAPI.masterKeyRequest(ctx, core.POST, "/rotate", cryptoUnitID, "rotate-master-key", req, &resp); err != nil {
 		return nil, err
 	}
@@ -1193,7 +1144,7 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) importKey(ctx context.Co
 	}
 	headers := copyHeaders(createHeadersfromContext(ctx, action, keyProtectCryptoUnitAPI.instanceID))
 	// The service requires the MBK-Slot header to match the slot being written.
-	headers["MBK-Slot"] = strconv.Itoa(slot)
+	headers[headerMKSlot] = strconv.Itoa(slot)
 	if authenticatedAdmins > 0 {
 		headers[headerAuthenticatedAdminCount] = strconv.Itoa(authenticatedAdmins)
 	}
@@ -1228,7 +1179,25 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) signatureThreshold(ctx c
 	if err != nil {
 		return 0, fmt.Errorf("failed to get thresholds for crypto unit %s: %w", cryptoUnitID, err)
 	}
+	if len(thresholds) == 0 {
+		return 0, fmt.Errorf("no thresholds found for crypto unit %s", cryptoUnitID)
+	}
 	return thresholds[0].SignatureThreshold, nil
+}
+
+// checkSignatureQuorum reads the signature threshold of the crypto unit and
+// checks that the authenticated admins reach it. It is shared by import and
+// rotate. operation completes the error message ("cannot <operation> crypto
+// unit <id>"), e.g. "import master key into" or "rotate master key of".
+func checkSignatureQuorum(ctx context.Context, ops mkOps, cryptoUnitID string, authenticatedAdmins int, operation string) error {
+	threshold, err := ops.signatureThreshold(ctx, cryptoUnitID)
+	if err != nil {
+		return err
+	}
+	if err := validateAuthAgainstThreshold(authenticatedAdmins, threshold); err != nil {
+		return fmt.Errorf("cannot %s crypto unit %s: %w", operation, cryptoUnitID, err)
+	}
+	return nil
 }
 
 // masterKeyRequest calls /api/v1/crypto_units/{id}/master_key<suffix> and
@@ -1245,7 +1214,7 @@ func (keyProtectCryptoUnitAPI *KeyProtectCryptoUnitAPI) masterKeyRequest(ctx con
 	}
 
 	headers := copyHeaders(createHeadersfromContext(ctx, action, keyProtectCryptoUnitAPI.instanceID))
-	headers["Crypto-Unit-ID"] = cryptoUnitID
+	headers[headerCryptoUnitID] = cryptoUnitID
 	for name, value := range headers {
 		builder.AddHeader(name, value)
 	}

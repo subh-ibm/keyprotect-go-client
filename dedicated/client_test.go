@@ -413,9 +413,9 @@ func TestThresholdConfigResponseUnmarshal(t *testing.T) {
 	assert.Equal(t, 3, cfg.RevocationThreshold)
 }
 
-// newMBKTestClient creates a client whose management service is the given handler.
+// newMKTestClient creates a client whose management service is the given handler.
 // Passing the region and instance ID keeps the client from parsing them out of the URL.
-func newMBKTestClient(t *testing.T, handler http.HandlerFunc) *keyprotect_dedicated.KeyProtectCryptoUnitAPI {
+func newMKTestClient(t *testing.T, handler http.HandlerFunc) *keyprotect_dedicated.KeyProtectCryptoUnitAPI {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
@@ -431,20 +431,18 @@ func newMBKTestClient(t *testing.T, handler http.HandlerFunc) *keyprotect_dedica
 	return client
 }
 
-// TestMasterKeyConstants guards the slot numbers, record-sync actions and the
+// TestMasterKeyConstants guards the record-sync actions and the
 // distinct rotation errors that callers branch on with errors.Is.
 func TestMasterKeyConstants(t *testing.T) {
-	assert.Equal(t, 3, keyprotect_dedicated.MBKSlotActive)
-	assert.Equal(t, 8, keyprotect_dedicated.MBKSlotBackup)
 	assert.Equal(t, "seeded", keyprotect_dedicated.RecordSyncActionSeeded)
 	assert.Equal(t, "repaired", keyprotect_dedicated.RecordSyncActionRepaired)
 	assert.Equal(t, "no-op", keyprotect_dedicated.RecordSyncActionNoOp)
 
 	errs := []error{
-		keyprotect_dedicated.ErrMBKRotationIncomplete,
-		keyprotect_dedicated.ErrMBKRecordSyncRequired,
-		keyprotect_dedicated.ErrMBKOutOfSync,
-		keyprotect_dedicated.ErrMBKSeedFailed,
+		keyprotect_dedicated.ErrMKRotationIncomplete,
+		keyprotect_dedicated.ErrMKRecordSyncRequired,
+		keyprotect_dedicated.ErrMKOutOfSync,
+		keyprotect_dedicated.ErrMKSeedFailed,
 	}
 	for i, a := range errs {
 		wrapped := fmt.Errorf("crypto unit cu-1: %w", a)
@@ -454,8 +452,8 @@ func TestMasterKeyConstants(t *testing.T) {
 	}
 }
 
-// TestCryptoUnitMBKStateUnmarshal tests decoding of the master key state response
-func TestCryptoUnitMBKStateUnmarshal(t *testing.T) {
+// TestCryptoUnitMKStateUnmarshal tests decoding of the master key state response
+func TestCryptoUnitMKStateUnmarshal(t *testing.T) {
 	body := `{
 		"hashed_MK": "ABC",
 		"rotation_count": 2,
@@ -467,11 +465,11 @@ func TestCryptoUnitMBKStateUnmarshal(t *testing.T) {
 		"backup_slot_hash": "DEF",
 		"backup_slot_number": 10
 	}`
-	var state keyprotect_dedicated.CryptoUnitMBKState
+	var state keyprotect_dedicated.CryptoUnitMKState
 	require.NoError(t, json.Unmarshal([]byte(body), &state))
 
-	require.NotNil(t, state.HashedMBK)
-	assert.Equal(t, "ABC", *state.HashedMBK)
+	require.NotNil(t, state.HashedMK)
+	assert.Equal(t, "ABC", *state.HashedMK)
 	assert.Equal(t, 2, state.RotationCount)
 	require.NotNil(t, state.LastRotationTimestamp)
 	assert.Equal(t, time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC), state.LastRotationTimestamp.UTC())
@@ -487,9 +485,9 @@ func TestCryptoUnitMBKStateUnmarshal(t *testing.T) {
 	assert.Equal(t, 10, state.BackupSlotNumber)
 
 	// A unit that was never seeded has no hash, and the optional fields are absent.
-	var fresh keyprotect_dedicated.CryptoUnitMBKState
+	var fresh keyprotect_dedicated.CryptoUnitMKState
 	require.NoError(t, json.Unmarshal([]byte(`{"hashed_MK":null,"rotation_count":0}`), &fresh))
-	assert.Nil(t, fresh.HashedMBK)
+	assert.Nil(t, fresh.HashedMK)
 	assert.Nil(t, fresh.AllowImport)
 	assert.Nil(t, fresh.IsImportSuccessful)
 }
@@ -497,7 +495,7 @@ func TestCryptoUnitMBKStateUnmarshal(t *testing.T) {
 // TestGetMasterKeyState tests the request and the decoding of the response
 func TestGetMasterKeyState(t *testing.T) {
 	t.Run("decodes the state", func(t *testing.T) {
-		client := newMBKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		client := newMKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, http.MethodGet, r.Method)
 			assert.Equal(t, "/api/v1/crypto_units/cu-1/master_key", r.URL.Path)
 			assert.Equal(t, "cu-1", r.Header.Get("Crypto-Unit-ID"))
@@ -508,8 +506,8 @@ func TestGetMasterKeyState(t *testing.T) {
 
 		state, err := client.GetMasterKeyState("cu-1")
 		require.NoError(t, err)
-		require.NotNil(t, state.HashedMBK)
-		assert.Equal(t, "ABC", *state.HashedMBK)
+		require.NotNil(t, state.HashedMK)
+		assert.Equal(t, "ABC", *state.HashedMK)
 		assert.Equal(t, 3, state.RotationCount)
 		require.NotNil(t, state.AllowImport)
 		assert.False(t, *state.AllowImport)
@@ -520,13 +518,13 @@ func TestGetMasterKeyState(t *testing.T) {
 	})
 
 	t.Run("a unit that was never seeded has no hash", func(t *testing.T) {
-		client := newMBKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		client := newMKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"hashed_MK":null,"rotation_count":0}`))
 		})
 		state, err := client.GetMasterKeyState("cu-1")
 		require.NoError(t, err)
-		assert.Nil(t, state.HashedMBK)
+		assert.Nil(t, state.HashedMK)
 	})
 
 	t.Run("empty crypto unit ID", func(t *testing.T) {
@@ -537,7 +535,7 @@ func TestGetMasterKeyState(t *testing.T) {
 	})
 
 	t.Run("server error", func(t *testing.T) {
-		client := newMBKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		client := newMKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"not found"}`))
@@ -591,7 +589,7 @@ func TestRotateMasterKeyValidation(t *testing.T) {
 // session, before it reads or locks anything in the management service.
 func TestRotateMasterKeyRequiresSession(t *testing.T) {
 	var requests atomic.Int32
-	client := newMBKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	client := newMKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"hashed_MK":"ABC","rotation_count":0,"is_import_successful":true,"allow_import":true}`))
@@ -625,7 +623,7 @@ func TestRotateMasterKeyRequiresSession(t *testing.T) {
 // requests to /master_key/rotate and injects skipValidation=true.
 func TestSkip90DaysCheck(t *testing.T) {
 	var receivedBody map[string]any
-	client := newMBKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	client := newMKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/master_key/rotate") && r.Method == http.MethodPost {
 			raw, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(raw, &receivedBody)
@@ -674,24 +672,42 @@ func TestImportMasterKeyValidation(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "KeyShareFiles is required")
 
-	err = client.ImportMasterKeyWithContext(ctx, "cu-1", &keyprotect_dedicated.MasterKeyPartsSpec{KeyShareFiles: []string{"a.key#pw"}, SlotNo: -1})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "SlotNo")
+	dir := t.TempDir()
+	share1, share2 := filepath.Join(dir, "a.key"), filepath.Join(dir, "b.key")
+	require.NoError(t, os.WriteFile(share1, []byte("x"), 0o600))
+	require.NoError(t, os.WriteFile(share2, []byte("y"), 0o600))
+	for _, tt := range []struct {
+		name   string
+		files  []string
+		errMsg string
+	}{
+		{"single share", []string{share1 + "#pw"}, "less than 2"},
+		{"duplicate share", []string{share1 + "#pw", share1 + "#pw2"}, "duplicate"},
+		{"comma in entry", []string{share1 + "#pw", share2 + "#p,w"}, "','"},
+		{"directory", []string{share1 + "#pw", dir + "#pw"}, "is a directory"},
+		{"missing file", []string{share1 + "#pw", filepath.Join(dir, "none.key") + "#pw"}, "failed to find key share file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := client.ImportMasterKeyWithContext(ctx, "cu-1", &keyprotect_dedicated.MasterKeyPartsSpec{KeyShareFiles: tt.files})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.errMsg)
+		})
+	}
 }
 
 // TestImportMasterKeyRequiresSession tests that import fails cleanly without a session
 func TestImportMasterKeyRequiresSession(t *testing.T) {
-	client := newMBKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	client := newMKTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 	})
-	share := filepath.Join(t.TempDir(), "share.key")
-	require.NoError(t, os.WriteFile(share, []byte("x"), 0o600))
+	dir := t.TempDir()
+	share1, share2 := filepath.Join(dir, "a.key"), filepath.Join(dir, "b.key")
+	require.NoError(t, os.WriteFile(share1, []byte("x"), 0o600))
+	require.NoError(t, os.WriteFile(share2, []byte("y"), 0o600))
 
-	for _, slot := range []int{0, 3, 9} {
-		err := client.ImportMasterKey("cu-1", &keyprotect_dedicated.MasterKeyPartsSpec{KeyShareFiles: []string{share + "#pw"}, SlotNo: slot})
-		require.Error(t, err, "slot %d", slot)
-		assert.Contains(t, err.Error(), "not connected to crypto unit cu-1", "slot %d", slot)
-	}
+	err := client.ImportMasterKey("cu-1", &keyprotect_dedicated.MasterKeyPartsSpec{KeyShareFiles: []string{share1 + "#pw", share2 + "#pw2"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not connected to crypto unit cu-1")
 }
 
 // TestZeroizeCryptoUnit tests the zeroization of crypto units
@@ -1289,9 +1305,9 @@ func TestMasterKeyLifecycle(t *testing.T) {
 	// stored and the rotation count must still be 0 (no rotation done yet).
 	t.Run("master_key_record_seeded_after_import", func(t *testing.T) {
 		for _, id := range ids {
-			// mustMBKState also fails the test if the record has no hash (not seeded)
-			state := mustMBKState(t, client, id)
-			assert.NotEmpty(t, *state.HashedMBK, "crypto unit %s", id)
+			// mustMKState also fails the test if the record has no hash (not seeded)
+			state := mustMKState(t, client, id)
+			assert.NotEmpty(t, *state.HashedMK, "crypto unit %s", id)
 			assert.Equal(t, 0, state.RotationCount, "crypto unit %s", id)
 		}
 	})
@@ -1325,11 +1341,15 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		}
 		err := client.ImportMasterKeyWithContext(ctx, ids[0], missing)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to find file")
+		assert.Contains(t, err.Error(), "failed to find key share file")
 
-		// Case 2: valid file names, but the crypto unit ID has no session
+		// Case 2: existing key share files, but the crypto unit ID has no session
+		dir := t.TempDir()
+		share1, share2 := filepath.Join(dir, "mk-1.key"), filepath.Join(dir, "mk-2.key")
+		require.NoError(t, os.WriteFile(share1, []byte("x"), 0o600))
+		require.NoError(t, os.WriteFile(share2, []byte("y"), 0o600))
 		existing := &keyprotect_dedicated.MasterKeyPartsSpec{
-			KeyShareFiles: []string{"mbk-1.key#abcd12", "mbk-2.key#abcd12"},
+			KeyShareFiles: []string{share1 + "#abcd12", share2 + "#abcd12"},
 		}
 		err = client.ImportMasterKey("invalid-crypto-unit-id", existing)
 		require.Error(t, err)
@@ -1380,20 +1400,20 @@ func TestMasterKeyLifecycle(t *testing.T) {
 	// changed, and the CMS record holds the new hash and count.
 	t.Run("rotate_master_key", func(t *testing.T) {
 		// Remember the state before rotating, to compare afterwards
-		before := make(map[string]keyprotect_dedicated.CryptoUnitMBKState, len(ids))
+		before := make(map[string]keyprotect_dedicated.CryptoUnitMKState, len(ids))
 		for _, id := range ids {
-			before[id] = mustMBKState(t, client, id)
+			before[id] = mustMKState(t, client, id)
 		}
 		// Rotation does not create the new key shares itself; generate them first
 		spec := generateRotationSpec(t, client, ids[0], "mbk-rot")
 
 		// One unit uses the single-unit call, several units are rotated one by one
-		var results []keyprotect_dedicated.MBKRotationResult
+		var results []keyprotect_dedicated.MKRotationResult
 		if singleUnit {
 			res, err := client.RotateMasterKeyWithContext(ctx, ids[0], spec)
 			require.NoError(t, err)
 			require.NotNil(t, res)
-			results = []keyprotect_dedicated.MBKRotationResult{*res}
+			results = []keyprotect_dedicated.MKRotationResult{*res}
 		} else {
 			var err error
 			results, err = client.RotateMasterKeyOnCryptoUnits(ctx, ids, spec)
@@ -1406,11 +1426,11 @@ func TestMasterKeyLifecycle(t *testing.T) {
 			assert.Equal(t, ids[i], res.CryptoUnitID)
 			assert.Equal(t, old.RotationCount+1, res.RotationCount, "crypto unit %s", res.CryptoUnitID)
 			assert.Equal(t, backupSlotOrder[old.RotationCount%len(backupSlotOrder)], res.TargetBackupSlot, "crypto unit %s", res.CryptoUnitID)
-			assert.NotEqual(t, *old.HashedMBK, res.NewHashedMBK, "crypto unit %s should hold a new master key", res.CryptoUnitID)
+			assert.NotEqual(t, *old.HashedMK, res.NewHashedMK, "crypto unit %s should hold a new master key", res.CryptoUnitID)
 
 			// The management service record is committed
-			state := mustMBKState(t, client, res.CryptoUnitID)
-			assert.Equal(t, res.NewHashedMBK, *state.HashedMBK, "crypto unit %s", res.CryptoUnitID)
+			state := mustMKState(t, client, res.CryptoUnitID)
+			assert.Equal(t, res.NewHashedMK, *state.HashedMK, "crypto unit %s", res.CryptoUnitID)
 			assert.Equal(t, res.RotationCount, state.RotationCount, "crypto unit %s", res.CryptoUnitID)
 		}
 	})
@@ -1430,12 +1450,12 @@ func TestMasterKeyLifecycle(t *testing.T) {
 	// 8. rotate_record_sync_required_then_repair (single crypto unit only)
 	// Scenario: the HSM was rotated, but the commit to the CMS was lost (fault
 	// injected). The HSM has the new key while the CMS still has the old one.
-	//   1) rotate fails with ErrMBKRecordSyncRequired and the CMS stays locked
+	//   1) rotate fails with ErrMKRecordSyncRequired and the CMS stays locked
 	//      on the old key and count;
 	//   2) rotating again only diagnoses and asks for record-sync;
 	//   3) record-sync repairs the CMS record (count +1, new hash);
 	//   4) a second record-sync is a no-op.
-	// Skipped with several units: there a lost commit is ErrMBKOutOfSync and
+	// Skipped with several units: there a lost commit is ErrMKOutOfSync and
 	// record-sync never repairs (covered by test 10).
 	// 90days check is skipped
 	t.Run("rotate_record_sync_required_then_repair", func(t *testing.T) {
@@ -1444,7 +1464,7 @@ func TestMasterKeyLifecycle(t *testing.T) {
 			t.Skipf("record repair only applies to a single crypto unit, instance has %d", len(ids))
 		}
 		id := ids[0]
-		before := mustMBKState(t, client, id)
+		before := mustMKState(t, client, id)
 		spec := generateRotationSpec(t, client, id, "mbk-rsr")
 
 		// Rotate on the HSM, lose the commit to the management service
@@ -1453,22 +1473,22 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		fault.active.Store(false)
 		require.Error(t, err)
 		assert.Nil(t, res)
-		assert.ErrorIs(t, err, keyprotect_dedicated.ErrMBKRecordSyncRequired)
-		assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMBKOutOfSync)
+		assert.ErrorIs(t, err, keyprotect_dedicated.ErrMKRecordSyncRequired)
+		assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMKOutOfSync)
 		assert.Positive(t, fault.hits.Load(), "the commit request should have been failed")
 
 		// The record is locked and still on the old key
-		state := mustMBKState(t, client, id)
+		state := mustMKState(t, client, id)
 		requireLocked(t, state)
 		assert.Equal(t, before.RotationCount, state.RotationCount)
-		assert.Equal(t, *before.HashedMBK, *state.HashedMBK)
+		assert.Equal(t, *before.HashedMK, *state.HashedMK)
 
 		// Rotating again only diagnoses and asks for record-sync
 		res, err = client.RotateMasterKeyWithContext(ctx, id, spec)
 		require.Error(t, err)
 		assert.Nil(t, res)
-		assert.ErrorIs(t, err, keyprotect_dedicated.ErrMBKRecordSyncRequired)
-		assert.Equal(t, before.RotationCount, mustMBKState(t, client, id).RotationCount)
+		assert.ErrorIs(t, err, keyprotect_dedicated.ErrMKRecordSyncRequired)
+		assert.Equal(t, before.RotationCount, mustMKState(t, client, id).RotationCount)
 
 		// record-sync repairs the record
 		synced, err := client.SyncMasterKeyRecordWithContext(ctx, id)
@@ -1477,9 +1497,9 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		assert.Equal(t, keyprotect_dedicated.RecordSyncActionRepaired, synced.Action, synced.Message)
 		assert.Equal(t, before.RotationCount+1, synced.RotationCount)
 
-		state = mustMBKState(t, client, id)
+		state = mustMKState(t, client, id)
 		assert.Equal(t, before.RotationCount+1, state.RotationCount)
-		assert.NotEqual(t, *before.HashedMBK, *state.HashedMBK, "record should hold the new master key")
+		assert.NotEqual(t, *before.HashedMK, *state.HashedMK, "record should hold the new master key")
 
 		// Nothing left to repair
 		synced, err = client.SyncMasterKeyRecord(id)
@@ -1493,7 +1513,7 @@ func TestMasterKeyLifecycle(t *testing.T) {
 	// key share passphrase) and the release of the CMS lock is also lost, so the
 	// CMS stays locked although no rotation happened.
 	//   1) record-sync must NOT repair it: "no-op, rotation did not complete";
-	//   2) rotating again reports ErrMBKRotationIncomplete and releases the lock;
+	//   2) rotating again reports ErrMKRotationIncomplete and releases the lock;
 	//   3) rotating once more completes the rotation (count +1).
 	// Skipped with several units: the locked-unit diagnosis only exists for one.
 	// 90days check is skipped
@@ -1503,7 +1523,7 @@ func TestMasterKeyLifecycle(t *testing.T) {
 			t.Skipf("the locked-unit diagnosis only applies to a single crypto unit, instance has %d", len(ids))
 		}
 		id := ids[0]
-		before := mustMBKState(t, client, id)
+		before := mustMKState(t, client, id)
 		spec := generateRotationSpec(t, client, id, "mbk-rin")
 		wrongPassphrase := &keyprotect_dedicated.MasterKeyPartsSpec{
 			KeyShareFiles: []string{"mbk-rin-1.key#wrong1", "mbk-rin-2.key#wrong1"},
@@ -1517,10 +1537,10 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		assert.Nil(t, res)
 		assert.Positive(t, fault.hits.Load(), "the lock release should have been failed")
 
-		state := mustMBKState(t, client, id)
+		state := mustMKState(t, client, id)
 		requireLocked(t, state)
 		assert.Equal(t, before.RotationCount, state.RotationCount)
-		assert.Equal(t, *before.HashedMBK, *state.HashedMBK)
+		assert.Equal(t, *before.HashedMK, *state.HashedMK)
 
 		// record-sync must not repair a rotation that never reached the HSM
 		synced, err := client.SyncMasterKeyRecordWithContext(ctx, id)
@@ -1533,9 +1553,9 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		res, err = client.RotateMasterKeyWithContext(ctx, id, spec)
 		require.Error(t, err)
 		assert.Nil(t, res)
-		assert.ErrorIs(t, err, keyprotect_dedicated.ErrMBKRotationIncomplete)
-		assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMBKRecordSyncRequired)
-		state = mustMBKState(t, client, id)
+		assert.ErrorIs(t, err, keyprotect_dedicated.ErrMKRotationIncomplete)
+		assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMKRecordSyncRequired)
+		state = mustMKState(t, client, id)
 		require.NotNil(t, state.AllowImport)
 		assert.True(t, *state.AllowImport, "the lock should be released")
 		assert.Equal(t, before.RotationCount, state.RotationCount)
@@ -1545,15 +1565,15 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, res)
 		assert.Equal(t, before.RotationCount+1, res.RotationCount)
-		state = mustMBKState(t, client, id)
+		state = mustMKState(t, client, id)
 		assert.Equal(t, before.RotationCount+1, state.RotationCount)
-		assert.Equal(t, res.NewHashedMBK, *state.HashedMBK)
+		assert.Equal(t, res.NewHashedMK, *state.HashedMK)
 	})
 
 	// 10. rotate_out_of_sync_then_sync_units (needs two or more crypto units)
 	// Scenario: the commit of the second unit is lost, so unit 1 is rotated and
 	// unit 2 is not: the units are on different rotation counts.
-	//   1) rotating all units returns ErrMBKOutOfSync naming unit 2, and only
+	//   1) rotating all units returns ErrMKOutOfSync naming unit 2, and only
 	//      unit 1 is reported as rotated;
 	//   2) record-sync repairs nothing with several units: it is a no-op for every
 	//      unit, and unit 2 stays locked on its old record;
@@ -1564,9 +1584,9 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		if len(ids) < 2 {
 			t.Skipf("out-of-sync needs at least two crypto units, instance has %d", len(ids))
 		}
-		before := make(map[string]keyprotect_dedicated.CryptoUnitMBKState, len(ids))
+		before := make(map[string]keyprotect_dedicated.CryptoUnitMKState, len(ids))
 		for _, id := range ids {
-			before[id] = mustMBKState(t, client, id)
+			before[id] = mustMKState(t, client, id)
 		}
 		spec := generateRotationSpec(t, client, ids[0], "mbk-oos")
 
@@ -1575,15 +1595,15 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		results, err := client.RotateMasterKeyOnCryptoUnits(ctx, ids, spec)
 		fault.active.Store(false)
 		require.Error(t, err)
-		assert.ErrorIs(t, err, keyprotect_dedicated.ErrMBKOutOfSync)
-		assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMBKRecordSyncRequired)
+		assert.ErrorIs(t, err, keyprotect_dedicated.ErrMKOutOfSync)
+		assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMKRecordSyncRequired)
 		assert.Contains(t, err.Error(), ids[1])
 		assert.Positive(t, fault.hits.Load(), "the commit request should have been failed")
 
 		require.Len(t, results, 1, "only the units before the failure are reported")
 		assert.Equal(t, ids[0], results[0].CryptoUnitID)
-		assert.Equal(t, before[ids[0]].RotationCount+1, mustMBKState(t, client, ids[0]).RotationCount)
-		assert.Equal(t, before[ids[1]].RotationCount, mustMBKState(t, client, ids[1]).RotationCount)
+		assert.Equal(t, before[ids[0]].RotationCount+1, mustMKState(t, client, ids[0]).RotationCount)
+		assert.Equal(t, before[ids[1]].RotationCount, mustMKState(t, client, ids[1]).RotationCount)
 
 		// The repair flow only exists for a single unit: with several units
 		// record-sync is a no-op everywhere and unit 2 stays locked
@@ -1593,9 +1613,9 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		for _, res := range synced {
 			assert.Equal(t, keyprotect_dedicated.RecordSyncActionNoOp, res.Action, "crypto unit %s: %s", res.CryptoUnitID, res.Message)
 		}
-		requireLocked(t, mustMBKState(t, client, ids[1]))
-		assert.Equal(t, before[ids[1]].RotationCount, mustMBKState(t, client, ids[1]).RotationCount)
-		assert.Equal(t, *before[ids[1]].HashedMBK, *mustMBKState(t, client, ids[1]).HashedMBK)
+		requireLocked(t, mustMKState(t, client, ids[1]))
+		assert.Equal(t, before[ids[1]].RotationCount, mustMKState(t, client, ids[1]).RotationCount)
+		assert.Equal(t, *before[ids[1]].HashedMK, *mustMKState(t, client, ids[1]).HashedMK)
 
 		// Rotating again syncs all units onto the same count and key
 		results, err = client.RotateMasterKeyOnCryptoUnits(ctx, ids, spec)
@@ -1605,8 +1625,8 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		for i, res := range results {
 			assert.Equal(t, ids[i], res.CryptoUnitID)
 			assert.Equal(t, want, res.RotationCount, "crypto unit %s", res.CryptoUnitID)
-			assert.Equal(t, want, mustMBKState(t, client, res.CryptoUnitID).RotationCount, "crypto unit %s", res.CryptoUnitID)
-			assert.Equal(t, results[0].NewHashedMBK, res.NewHashedMBK, "all units should hold the same master key")
+			assert.Equal(t, want, mustMKState(t, client, res.CryptoUnitID).RotationCount, "crypto unit %s", res.CryptoUnitID)
+			assert.Equal(t, results[0].NewHashedMK, res.NewHashedMK, "all units should hold the same master key")
 		}
 	})
 
@@ -1619,7 +1639,7 @@ func TestMasterKeyLifecycle(t *testing.T) {
 	// 90 days ago, allow_frequent_rotation=false and no incomplete rotation.
 	// Otherwise the service would not reject it, and the test is skipped.
 	t.Run("rotate_blocked_within_90_days", func(t *testing.T) {
-		before := readMBKStates(t, client, ids)
+		before := readMKStates(t, client, ids)
 		if !sameRotationCount(before) || !blockedBy90Days(before[0]) {
 			t.Skipf("needs units on the same rotation count, and crypto unit %s rotated < 90 days ago with allow_frequent_rotation=false and no incomplete rotation", ids[0])
 		}
@@ -1633,9 +1653,9 @@ func TestMasterKeyLifecycle(t *testing.T) {
 
 		// The preflight failed before the lock: nothing changed on any unit
 		for i, id := range ids {
-			after := mustMBKState(t, client, id)
+			after := mustMKState(t, client, id)
 			assert.Equal(t, before[i].RotationCount, after.RotationCount, "crypto unit %s", id)
-			assert.Equal(t, *before[i].HashedMBK, *after.HashedMBK, "crypto unit %s", id)
+			assert.Equal(t, *before[i].HashedMK, *after.HashedMK, "crypto unit %s", id)
 			assert.Equal(t, before[i].AllowImport, after.AllowImport, "crypto unit %s", id)
 			assert.Equal(t, before[i].IsImportSuccessful, after.IsImportSuccessful, "crypto unit %s", id)
 		}
@@ -1694,13 +1714,13 @@ func TestMasterKeyLifecycle(t *testing.T) {
 				}
 				assert.Empty(t, results, "no unit was rotated")
 				assert.Contains(t, err.Error(), want, "the service's own state error should pass through")
-				assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMBKRotationIncomplete)
+				assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMKRotationIncomplete)
 
 				// The preflight failed before the lock: nothing changed
 				after, err := client.GetMasterKeyState(cu.ID)
 				require.NoError(t, err)
 				assert.Equal(t, before.RotationCount, after.RotationCount)
-				assert.Equal(t, before.HashedMBK, after.HashedMBK)
+				assert.Equal(t, before.HashedMK, after.HashedMK)
 				assert.Equal(t, before.AllowImport, after.AllowImport)
 				assert.Equal(t, before.IsImportSuccessful, after.IsImportSuccessful)
 			})
@@ -1726,7 +1746,7 @@ func TestMasterKeyLifecycle(t *testing.T) {
 	t.Run("rotate_blocked_until_recrypt", func(t *testing.T) {
 		mockRecryptBlock(t, client)
 
-		before := readMBKStates(t, client, ids)
+		before := readMKStates(t, client, ids)
 		require.True(t, sameRotationCount(before), "crypto units must be on the same rotation count")
 		for i, s := range before {
 			if s.LastRecryptSlotNo != nil {
@@ -1754,9 +1774,9 @@ func TestMasterKeyLifecycle(t *testing.T) {
 
 		// The preflight failed before the lock: nothing changed on any unit
 		for i, id := range ids {
-			after := mustMBKState(t, client, id)
+			after := mustMKState(t, client, id)
 			assert.Equal(t, before[i].RotationCount, after.RotationCount, "crypto unit %s", id)
-			assert.Equal(t, *before[i].HashedMBK, *after.HashedMBK, "crypto unit %s", id)
+			assert.Equal(t, *before[i].HashedMK, *after.HashedMK, "crypto unit %s", id)
 			assert.Equal(t, before[i].AllowImport, after.AllowImport, "crypto unit %s", id)
 			assert.Equal(t, before[i].IsImportSuccessful, after.IsImportSuccessful, "crypto unit %s", id)
 		}
@@ -1771,7 +1791,7 @@ func TestMasterKeyLifecycle(t *testing.T) {
 
 	// Tests emergency rotation when allow_frequent_rotation = true is set in the DB.
 	t.Run("rotate_allowed_with_frequent_rotation_flag", func(t *testing.T) {
-		before := readMBKStates(t, client, ids)
+		before := readMKStates(t, client, ids)
 		ready := sameRotationCount(before)
 		for _, s := range before {
 			ready = ready && !incompleteRotation(s) && frequentRotationOn(s) && rotatedWithin90Days(s)
@@ -1789,11 +1809,11 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		for i, res := range results {
 			assert.Equal(t, ids[i], res.CryptoUnitID)
 			assert.Equal(t, want, res.RotationCount, "crypto unit %s", res.CryptoUnitID)
-			assert.NotEqual(t, *before[i].HashedMBK, res.NewHashedMBK, "crypto unit %s should hold a new key", res.CryptoUnitID)
+			assert.NotEqual(t, *before[i].HashedMK, res.NewHashedMK, "crypto unit %s should hold a new key", res.CryptoUnitID)
 
-			after := mustMBKState(t, client, res.CryptoUnitID)
+			after := mustMKState(t, client, res.CryptoUnitID)
 			assert.Equal(t, want, after.RotationCount, "crypto unit %s", res.CryptoUnitID)
-			assert.Equal(t, res.NewHashedMBK, *after.HashedMBK, "crypto unit %s", res.CryptoUnitID)
+			assert.Equal(t, res.NewHashedMK, *after.HashedMK, "crypto unit %s", res.CryptoUnitID)
 			require.NotNil(t, after.IsImportSuccessful)
 			assert.True(t, *after.IsImportSuccessful, "the rotation should be committed on crypto unit %s", res.CryptoUnitID)
 			assert.False(t, frequentRotationOn(after), "the service should reset allow_frequent_rotation on crypto unit %s", res.CryptoUnitID)
@@ -1814,7 +1834,7 @@ func TestMasterKeyLifecycle(t *testing.T) {
 	t.Run("rotate_abort_then_incomplete_retry", func(t *testing.T) {
 		skip90DaysCheck(t, client)
 
-		before := readMBKStates(t, client, ids)
+		before := readMKStates(t, client, ids)
 		require.True(t, sameRotationCount(before), "crypto units must be on the same rotation count")
 		for _, s := range before {
 			if incompleteRotation(s) {
@@ -1831,17 +1851,17 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		require.Error(t, err, "importing with a wrong passphrase should fail")
 		assert.Empty(t, results)
 		assert.Contains(t, err.Error(), "could not be imported")
-		assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMBKRotationIncomplete)
+		assert.NotErrorIs(t, err, keyprotect_dedicated.ErrMKRotationIncomplete)
 
 		// The first unit is unlocked for a retry, and no unit changed
-		first := mustMBKState(t, client, ids[0])
+		first := mustMKState(t, client, ids[0])
 		require.NotNil(t, first.AllowImport)
 		assert.True(t, *first.AllowImport, "the lock should be released")
 		assert.True(t, incompleteRotation(first), "is_import_successful should stay false until a rotation completes")
 		for i, id := range ids {
-			after := mustMBKState(t, client, id)
+			after := mustMKState(t, client, id)
 			assert.Equal(t, before[i].RotationCount, after.RotationCount, "crypto unit %s", id)
-			assert.Equal(t, *before[i].HashedMBK, *after.HashedMBK, "crypto unit %s", id)
+			assert.Equal(t, *before[i].HashedMK, *after.HashedMK, "crypto unit %s", id)
 		}
 
 		// Rotating again retries the first unit without validation and completes all units
@@ -1852,11 +1872,11 @@ func TestMasterKeyLifecycle(t *testing.T) {
 		for i, res := range results {
 			assert.Equal(t, ids[i], res.CryptoUnitID)
 			assert.Equal(t, want, res.RotationCount, "crypto unit %s", res.CryptoUnitID)
-			assert.Equal(t, results[0].NewHashedMBK, res.NewHashedMBK, "all units should hold the same master key")
+			assert.Equal(t, results[0].NewHashedMK, res.NewHashedMK, "all units should hold the same master key")
 
-			after := mustMBKState(t, client, res.CryptoUnitID)
+			after := mustMKState(t, client, res.CryptoUnitID)
 			assert.Equal(t, want, after.RotationCount, "crypto unit %s", res.CryptoUnitID)
-			assert.Equal(t, res.NewHashedMBK, *after.HashedMBK, "crypto unit %s", res.CryptoUnitID)
+			assert.Equal(t, res.NewHashedMK, *after.HashedMK, "crypto unit %s", res.CryptoUnitID)
 			require.NotNil(t, after.IsImportSuccessful)
 			assert.True(t, *after.IsImportSuccessful, "the rotation should be committed on crypto unit %s", res.CryptoUnitID)
 		}
@@ -2034,11 +2054,11 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 		require.NoError(t, client.CreateCryptoUnitSession(&loginSpec), "crypto unit %s", id)
 	}
 
-	// 1. mbk_below_signature_threshold
+	// 1. mk_below_signature_threshold
 	// The signature threshold is 2, but only ADMIN is authenticated. Importing
 	// and rotating the Master Key must be refused on the client side, before
 	// anything is locked or written: the CMS record stays exactly as it was.
-	t.Run("mbk_below_signature_threshold", func(t *testing.T) {
+	t.Run("mk_below_signature_threshold", func(t *testing.T) {
 		for _, cu := range units.CryptoUnits {
 			if cu.State == keyprotect_dedicated.CryptoUnitStateReserved || cu.State == keyprotect_dedicated.CryptoUnitStateAvailable {
 				continue
@@ -2049,7 +2069,7 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 
 			// Reconnect with only 1 admin to test below threshold
 			reconnect(t, cu.ID, false)
-			before := mustMBKState(t, client, cu.ID)
+			before := mustMKState(t, client, cu.ID)
 
 			err := client.ImportMasterKeyWithContext(context.Background(), cu.ID, spec)
 			require.Error(t, err, "crypto unit %s", cu.ID)
@@ -2060,24 +2080,24 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 			assert.Nil(t, res)
 			assert.Contains(t, err.Error(), "signature-threshold requires 2, got 1")
 
-			after := mustMBKState(t, client, cu.ID)
+			after := mustMKState(t, client, cu.ID)
 			assert.Equal(t, before.RotationCount, after.RotationCount, "crypto unit %s", cu.ID)
-			assert.Equal(t, *before.HashedMBK, *after.HashedMBK, "crypto unit %s", cu.ID)
+			assert.Equal(t, *before.HashedMK, *after.HashedMK, "crypto unit %s", cu.ID)
 			assert.Equal(t, before.AllowImport, after.AllowImport, "the unit must not be locked, crypto unit %s", cu.ID)
 		}
 	})
 
-	// 2. mbk_rotate_meets_signature_threshold
+	// 2. mk_rotate_meets_signature_threshold
 	// ADMIN and ADMIN2 are both authenticated (2 admins = the signature
 	// threshold), so the rotation is accepted and commits one rotation.
-	t.Run("mbk_rotate_meets_signature_threshold", func(t *testing.T) {
+	t.Run("mk_rotate_meets_signature_threshold", func(t *testing.T) {
 		skip90DaysCheck(t, client)
 		for _, cu := range units.CryptoUnits {
 			if cu.State == keyprotect_dedicated.CryptoUnitStateReserved || cu.State == keyprotect_dedicated.CryptoUnitStateAvailable {
 				continue
 			}
 			reconnect(t, cu.ID, true)
-			before := mustMBKState(t, client, cu.ID)
+			before := mustMKState(t, client, cu.ID)
 			spec := generateRotationSpec(t, client, cu.ID, "mbk-thr-ok")
 
 			res, err := client.RotateMasterKeyWithContext(context.Background(), cu.ID, spec)
@@ -2085,8 +2105,8 @@ func TestCryptoUnitInitializationWithQuorum(t *testing.T) {
 			require.NotNil(t, res)
 			assert.Equal(t, before.RotationCount+1, res.RotationCount, "crypto unit %s", cu.ID)
 
-			after := mustMBKState(t, client, cu.ID)
-			assert.Equal(t, res.NewHashedMBK, *after.HashedMBK, "crypto unit %s", cu.ID)
+			after := mustMKState(t, client, cu.ID)
+			assert.Equal(t, res.NewHashedMK, *after.HashedMK, "crypto unit %s", cu.ID)
 			assert.Equal(t, res.RotationCount, after.RotationCount, "crypto unit %s", cu.ID)
 
 			// Inspect HSM slots
@@ -2548,16 +2568,16 @@ func failAbort(_ string, body map[string]any) bool {
 	return aborted
 }
 
-func mustMBKState(t *testing.T, client *keyprotect_dedicated.KeyProtectCryptoUnitAPI, id string) keyprotect_dedicated.CryptoUnitMBKState {
+func mustMKState(t *testing.T, client *keyprotect_dedicated.KeyProtectCryptoUnitAPI, id string) keyprotect_dedicated.CryptoUnitMKState {
 	t.Helper()
 	state, err := client.GetMasterKeyState(id)
 	require.NoError(t, err, "crypto unit %s", id)
-	require.NotNil(t, state.HashedMBK, "crypto unit %s should be seeded", id)
+	require.NotNil(t, state.HashedMK, "crypto unit %s should be seeded", id)
 	return *state
 }
 
 // requireLocked checks the preflight lock is held with no rotation committed.
-func requireLocked(t *testing.T, state keyprotect_dedicated.CryptoUnitMBKState) {
+func requireLocked(t *testing.T, state keyprotect_dedicated.CryptoUnitMKState) {
 	t.Helper()
 	require.NotNil(t, state.AllowImport)
 	require.NotNil(t, state.IsImportSuccessful)
@@ -2573,19 +2593,19 @@ func requireLocked(t *testing.T, state keyprotect_dedicated.CryptoUnitMBKState) 
 // rotations of a crypto unit, unless allow_frequent_rotation is set for it.
 const rotationInterval = 90 * 24 * time.Hour
 
-// readMBKStates reads the Master Key state of every crypto unit, in order.
-func readMBKStates(t *testing.T, client *keyprotect_dedicated.KeyProtectCryptoUnitAPI, ids []string) []keyprotect_dedicated.CryptoUnitMBKState {
+// readMKStates reads the Master Key state of every crypto unit, in order.
+func readMKStates(t *testing.T, client *keyprotect_dedicated.KeyProtectCryptoUnitAPI, ids []string) []keyprotect_dedicated.CryptoUnitMKState {
 	t.Helper()
-	states := make([]keyprotect_dedicated.CryptoUnitMBKState, len(ids))
+	states := make([]keyprotect_dedicated.CryptoUnitMKState, len(ids))
 	for i, id := range ids {
-		states[i] = mustMBKState(t, client, id)
+		states[i] = mustMKState(t, client, id)
 	}
 	return states
 }
 
 // sameRotationCount reports whether all units are on the same rotation count.
 // Different counts put the rotation in sync mode, which skips the CMS validation.
-func sameRotationCount(states []keyprotect_dedicated.CryptoUnitMBKState) bool {
+func sameRotationCount(states []keyprotect_dedicated.CryptoUnitMKState) bool {
 	for _, s := range states {
 		if s.RotationCount != states[0].RotationCount {
 			return false
@@ -2596,22 +2616,22 @@ func sameRotationCount(states []keyprotect_dedicated.CryptoUnitMBKState) bool {
 
 // incompleteRotation reports is_import_successful=false: an earlier rotation did
 // not complete, and the next rotation retries it with the CMS validation skipped.
-func incompleteRotation(s keyprotect_dedicated.CryptoUnitMBKState) bool {
+func incompleteRotation(s keyprotect_dedicated.CryptoUnitMKState) bool {
 	return s.IsImportSuccessful != nil && !*s.IsImportSuccessful
 }
 
 // frequentRotationOn reports allow_frequent_rotation=true.
-func frequentRotationOn(s keyprotect_dedicated.CryptoUnitMBKState) bool {
+func frequentRotationOn(s keyprotect_dedicated.CryptoUnitMKState) bool {
 	return s.AllowFrequentRotation != nil && *s.AllowFrequentRotation
 }
 
 // rotatedWithin90Days reports a last rotation less than 90 days ago.
-func rotatedWithin90Days(s keyprotect_dedicated.CryptoUnitMBKState) bool {
+func rotatedWithin90Days(s keyprotect_dedicated.CryptoUnitMKState) bool {
 	return s.LastRotationTimestamp != nil && time.Since(*s.LastRotationTimestamp) < rotationInterval
 }
 
 // blockedBy90Days reports that the CMS would reject a normal rotation of the unit.
-func blockedBy90Days(s keyprotect_dedicated.CryptoUnitMBKState) bool {
+func blockedBy90Days(s keyprotect_dedicated.CryptoUnitMKState) bool {
 	return !incompleteRotation(s) && !frequentRotationOn(s) && rotatedWithin90Days(s)
 }
 

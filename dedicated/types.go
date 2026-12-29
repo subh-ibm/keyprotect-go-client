@@ -194,9 +194,6 @@ type MasterKeyPartsSpec struct {
 	// This will be converted to comma-separated string
 	KeyShareFiles []string
 
-	// SlotNo is the slot number where the MBK will be imported (0-based)
-	SlotNo int
-
 	// Exists determines if the master key parts files in KeyShareFiles are existing files.
 	Exists bool
 }
@@ -221,7 +218,6 @@ func NewMasterKeyPartsSpec(k int, keyName string, keysharefiles []string, exists
 		K:             uint8(k),
 		KeyName:       keyName,
 		KeyShareFiles: keysharefiles,
-		SlotNo:        3,
 		Exists:        exists,
 	}
 	if err := validateMasterKeyPartsSpec(mkps); err != nil {
@@ -597,12 +593,6 @@ func (p *SessionPool) GetConnectedCryptoUnits() []string {
 	return cryptounits
 }
 
-// Master Key slots. Slot 3 is the active slot; slots 8-12 hold backups.
-const (
-	MBKSlotActive = 3
-	MBKSlotBackup = 8
-)
-
 // rotationSlots is the fixed cycle of backup slots used by rotation, indexed by
 // rotation_count % 5, so consecutive rotations never overwrite the same slot.
 var rotationSlots = [5]int{9, 10, 11, 12, 8}
@@ -610,7 +600,10 @@ var rotationSlots = [5]int{9, 10, 11, 12, 8}
 // backupSlots are all slots that may hold a backup Master Key.
 var backupSlots = []int{8, 9, 10, 11, 12}
 
-// hsmGenerationDateLayout is the date+time format of the HSM master key list output.
+// hsmGenerationDateLayout is the date+time format of the HSM master key list
+// output. The output carries no timezone. The value is the CryptoServer clock
+// at key generation, which the HSM tooling sets and reports in UTC, so
+// time.Parse (which returns UTC when the layout has no zone) is correct.
 const hsmGenerationDateLayout = "2006/01/02 15:04:05"
 
 // Whitespace-separated columns of a master key list row:
@@ -639,16 +632,16 @@ const masterKeyListMinFields = masterKeyColKeyCheckValue
 
 // Actions reported by SyncMasterKeyRecord.
 const (
-	RecordSyncActionSeeded   = "seeded"   // hashed_mbk written for the first time
+	RecordSyncActionSeeded   = "seeded"   // hashed_mk written for the first time
 	RecordSyncActionRepaired = "repaired" // DB updated after the HSM rotation completed
 	RecordSyncActionNoOp     = "no-op"    // nothing to repair
 )
 
-// CryptoUnitMBKState is the Master Key state of a crypto unit held by the
+// CryptoUnitMKState is the Master Key state of a crypto unit held by the
 // management service (GET /api/v1/crypto_units/{id}/master_key).
-type CryptoUnitMBKState struct {
-	// HashedMBK is nil when the DB column is NULL (not yet seeded).
-	HashedMBK             *string    `json:"hashed_MK"`
+type CryptoUnitMKState struct {
+	// HashedMK is nil when the DB column is NULL (not yet seeded).
+	HashedMK              *string    `json:"hashed_MK"`
 	RotationCount         int        `json:"rotation_count"`
 	LastRotationTimestamp *time.Time `json:"last_rotation_timestamp,omitempty"`
 	AllowFrequentRotation *bool      `json:"allow_frequent_rotation,omitempty"`
@@ -661,12 +654,12 @@ type CryptoUnitMBKState struct {
 	BackupSlotNumber int    `json:"backup_slot_number,omitempty"`
 }
 
-// MBKRotationResult is the outcome of rotating the Master Key of one crypto unit.
-type MBKRotationResult struct {
+// MKRotationResult is the outcome of rotating the Master Key of one crypto unit.
+type MKRotationResult struct {
 	CryptoUnitID     string
 	RotationCount    int
 	TargetBackupSlot int
-	NewHashedMBK     string
+	NewHashedMK      string
 }
 
 // RecordSyncResult is the outcome of SyncMasterKeyRecord for one crypto unit.
@@ -677,24 +670,38 @@ type RecordSyncResult struct {
 	RotationCount int
 }
 
-// rotateMBKRequest is the body of POST .../master_key/rotate.
+// rotateMKRequest is the body of POST .../master_key/rotate.
 //
-// Preflight: empty body, CMS validates and locks the unit (allow_import=false).
-// Commit: NewHashedMBK and SlotHashes after both HSM imports succeeded.
+// Preflight: NewHashedMK and SlotHashes are not set, so the body is
+// {"newHashedMK":"","slotHashes":null} (they have no omitempty). CMS validates
+// and locks the unit (allow_import=false).
+// Commit: NewHashedMK and SlotHashes after both HSM imports succeeded.
 // Abort: Aborted=true only releases the preflight lock.
 // Sync: SkipValidation=true with BaseRotationCount lands every unit on the same count.
-type rotateMBKRequest struct {
-	NewHashedMBK      string            `json:"newHashedMK"`
-	SlotHashes        map[string]string `json:"slotHashes"`
-	Aborted           bool              `json:"aborted,omitempty"`
-	SkipValidation    bool              `json:"skipValidation,omitempty"`
-	BaseRotationCount *int              `json:"baseRotationCount,omitempty"`
+type rotateMKRequest struct {
+	// NewHashedMK is the hash of the new active master key, read from the HSM
+	// after both imports. Empty in the preflight and abort requests.
+	NewHashedMK string `json:"newHashedMK"`
+	// SlotHashes maps each HSM slot number to its key check value. Set on the
+	// commit request only; nil in the preflight and abort requests.
+	SlotHashes map[int]string `json:"slotHashes"`
+	// Aborted asks CMS to release the preflight lock (allow_import=true)
+	// because the rotation failed before anything was written to the HSM. No
+	// rotation record is updated.
+	Aborted bool `json:"aborted,omitempty"`
+	// SkipValidation makes CMS skip its pre-flight checks (rotation frequency,
+	// import gate, slot safety). Set when the crypto units are out of sync, or
+	// when retrying a rotation that did not complete.
+	SkipValidation bool `json:"skipValidation,omitempty"`
+	// BaseRotationCount is set only in sync mode, to the leader's rotation
+	// count minus 1, so that every unit ends up on exactly the leader's count.
+	BaseRotationCount *int `json:"baseRotationCount,omitempty"`
 }
 
-type rotateMBKResponse struct {
+type rotateMKResponse struct {
 	RotationCount    int    `json:"rotationCount"`
 	TargetBackupSlot int    `json:"targetBackupSlot"`
-	NewHashedMBK     string `json:"newHashedMK"`
+	NewHashedMK      string `json:"newHashedMK"`
 }
 
 // recordSyncScenario matches the CMS constants (1 = repair, 2 = seed).
@@ -710,8 +717,11 @@ type recordSyncRequest struct {
 	Scenario       recordSyncScenario `json:"scenario"`
 	SlotHashes     map[int]string     `json:"slotHashes"`
 	GenerationDate time.Time          `json:"generationDate"`
-	RotationCount  int                `json:"rotationCount,omitempty"`
-	OldHashedMBK   string             `json:"oldHashedMBK,omitempty"`
+	// RotationCount is set for the repair scenario only. It is a pointer
+	// because 0 is a valid count (a unit that was never rotated) and must not
+	// be dropped by omitempty.
+	RotationCount *int   `json:"rotationCount,omitempty"`
+	OldHashedMK   string `json:"oldHashedMBK,omitempty"`
 }
 
 type recordSyncResponse struct {
@@ -724,16 +734,16 @@ type rotationPlan struct {
 	// syncMode: rotation counts differ. Every unit is rotated as if its count
 	// were leader.RotationCount-1, with validation skipped.
 	syncMode bool
-	leader   CryptoUnitMBKState
+	leader   CryptoUnitMKState
 	// singlePartial: exactly one unit, locked with no committed rotation.
 	singlePartial bool
 }
 
-// mbkOps is what the rotate and record-sync flows need from the client. It is
+// mkOps is what the rotate and record-sync flows need from the client. It is
 // an interface so the flows can be tested without an HSM or management service.
-type mbkOps interface {
+type mkOps interface {
 	// rotateRecord calls POST .../master_key/rotate.
-	rotateRecord(ctx context.Context, cuID string, req rotateMBKRequest) (*rotateMBKResponse, error)
+	rotateRecord(ctx context.Context, cuID string, req rotateMKRequest) (*rotateMKResponse, error)
 	// syncRecord calls POST .../master_key/record/sync.
 	syncRecord(ctx context.Context, cuID string, req recordSyncRequest) (*recordSyncResponse, error)
 	// importKey imports the key shares into a slot of the unit.
@@ -746,8 +756,16 @@ type mbkOps interface {
 	signatureThreshold(ctx context.Context, cuID string) (int, error)
 }
 
-// Native-call headers read by the management service on a master key import.
+// Request headers read by the management service.
 const (
+	// headerCryptoUnitID names the crypto unit a request is for.
+	headerCryptoUnitID = "Crypto-Unit-ID"
+	// headerAuthenticatedAdminCount is the number of admins authenticated on the
+	// session, used by the service to enforce the signature threshold.
 	headerAuthenticatedAdminCount = "Authenticated-Admin-Count"
-	headerIsRotate                = "Is-Rotate"
+	// headerMKSlot is the slot being written. It must match the slot passed to
+	// the import call. The value of the header keeps its wire name.
+	headerMKSlot = "MBK-Slot"
+	// headerIsRotate marks a master key import as part of a rotation.
+	headerIsRotate = "Is-Rotate"
 )

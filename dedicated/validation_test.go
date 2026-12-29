@@ -298,19 +298,30 @@ func TestValidateDeleteQuorum(t *testing.T) {
 	// Unconfigured revocation threshold is not enforced.
 	assert.NoError(t, validateDeleteQuorum(users, nil, "admin2", 0, 0))
 }
-func TestValidateSignatureQuorum(t *testing.T) {
+func TestValidateAuthAgainstThreshold(t *testing.T) {
 	// Authenticated admins below the signature threshold are rejected.
-	err := validateSignatureQuorum(1, 2)
+	err := validateAuthAgainstThreshold(1, 2)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "signature-threshold requires 2, got 1")
-	assert.Error(t, validateSignatureQuorum(0, 1))
+	assert.Error(t, validateAuthAgainstThreshold(0, 1))
 
 	// Meeting or exceeding the threshold is accepted.
-	assert.NoError(t, validateSignatureQuorum(2, 2))
-	assert.NoError(t, validateSignatureQuorum(3, 2))
+	assert.NoError(t, validateAuthAgainstThreshold(2, 2))
+	assert.NoError(t, validateAuthAgainstThreshold(3, 2))
 
 	// An unconfigured threshold is left to the management service.
-	assert.NoError(t, validateSignatureQuorum(0, 0))
+	assert.NoError(t, validateAuthAgainstThreshold(0, 0))
+}
+func TestValidateAllCryptoUnitsGiven(t *testing.T) {
+	// 2 of 3 units, and 1 of 3 units, are rejected.
+	err := validateAllCryptoUnitsGiven([]string{"cu-1", "cu-2"}, 3)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "all 3 crypto units")
+	assert.Error(t, validateAllCryptoUnitsGiven([]string{"cu-1"}, 3))
+
+	// Every unit of the instance is accepted.
+	assert.NoError(t, validateAllCryptoUnitsGiven([]string{"cu-1", "cu-2", "cu-3"}, 3))
+	assert.NoError(t, validateAllCryptoUnitsGiven([]string{"cu-1"}, 1))
 }
 
 func TestRetryWithBackoff(t *testing.T) {

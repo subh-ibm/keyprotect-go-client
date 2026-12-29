@@ -234,27 +234,25 @@ thresholds, err = client.GetThreshold(cryptoUnitID)
 
 ##### Import behavior
 
-Import writes the master key into backup slot `8` (`MBKSlotBackup`) and then active slot `3` (`MBKSlotActive`),
+Import writes the master key into backup slot `8` and then active slot `3`,
 sending `Authenticated-Admin-Count` and per-slot `MBK-Slot` headers to the management service.
 
 - The crypto unit must be connected with enough authenticated admins to satisfy its signature threshold
   (see `CreateCryptoUnitSession` and `LoginSpec.AdditionalAuths`). The threshold is validated client-side before
   importing; a threshold of `0` (not configured) is left to the management service to reject.
-- When `MasterKeyPartsSpec.SlotNo` is `0` (unset) or `3`, `ImportMasterKeyWithContext` imports into slots `8` and `3`
-  and then seeds the management service record. If only the seeding fails, the returned error wraps
-  `ErrMBKSeedFailed`; run `SyncMasterKeyRecord` to seed the record. Any other `SlotNo` imports into that slot only and
-  does not seed. A negative `SlotNo` is rejected.
-- `ImportMasterKeyToCryptoUnits` treats `ErrMBKSeedFailed` as a warning (logs it without returning an error).
+- `ImportMasterKeyWithContext` imports into slots `8` and `3` and then seeds the management service record. If only
+  the seeding fails, the returned error wraps `ErrMKSeedFailed`; run `SyncMasterKeyRecord` to seed the record.
+- `ImportMasterKeyToCryptoUnits` treats `ErrMKSeedFailed` as a warning (logs it without returning an error).
 - Import detaches from caller context cancellation while keeping context values (auth tokens, headers) so in-flight
   HSM writes are not interrupted.
 
 #### Master Key Rotation
 
-- GetMasterKeyState(cryptoUnitID string) (*CryptoUnitMBKState, error) - Reads the master key state held by the management service (hash, rotation count, import flags, backup slot details). Needs no session, so it suits a Terraform read.
-- GetMasterKeyStateWithContext(ctx context.Context, cryptoUnitID string) (*CryptoUnitMBKState, error) - Same, with context
-- RotateMasterKey(cryptoUnitID string, spec *MasterKeyPartsSpec) (*MBKRotationResult, error) - Rotates the master key of one crypto unit
-- RotateMasterKeyWithContext(ctx context.Context, cryptoUnitID string, spec *MasterKeyPartsSpec) (*MBKRotationResult, error) - Same, with context
-- RotateMasterKeyOnCryptoUnits(ctx context.Context, cryptoUnitIDs []string, spec *MasterKeyPartsSpec) ([]MBKRotationResult, error) - Rotates several crypto units of an instance sequentially, stopping at the first failure and returning results for units already rotated
+- GetMasterKeyState(cryptoUnitID string) (*CryptoUnitMKState, error) - Reads the master key state held by the management service (hash, rotation count, import flags, backup slot details). Needs no session, so it suits a Terraform read.
+- GetMasterKeyStateWithContext(ctx context.Context, cryptoUnitID string) (*CryptoUnitMKState, error) - Same, with context
+- RotateMasterKey(cryptoUnitID string, spec *MasterKeyPartsSpec) (*MKRotationResult, error) - Rotates the master key of one crypto unit
+- RotateMasterKeyWithContext(ctx context.Context, cryptoUnitID string, spec *MasterKeyPartsSpec) (*MKRotationResult, error) - Same, with context
+- RotateMasterKeyOnCryptoUnits(ctx context.Context, cryptoUnitIDs []string, spec *MasterKeyPartsSpec) ([]MKRotationResult, error) - Rotates several crypto units of an instance sequentially, stopping at the first failure and returning results for units already rotated
 - SyncMasterKeyRecord(cryptoUnitID string) (*RecordSyncResult, error) - Seeds or repairs the management service record from the HSM
 - SyncMasterKeyRecordWithContext(ctx context.Context, cryptoUnitID string) (*RecordSyncResult, error) - Same, with context
 - SyncMasterKeyRecordOnCryptoUnits(ctx context.Context, cryptoUnitIDs []string) ([]RecordSyncResult, error) - Same for several crypto units
@@ -272,7 +270,7 @@ sending `Authenticated-Admin-Count` and per-slot `MBK-Slot` headers to the manag
 
 ##### Rotation Flow & Backup Slot Cycle
 
-1. **Initial Import (`rotation_count = 0`)**: Backup key is imported into Slot `8` (`MBKSlotBackup`) and active key into Slot `3` (`MBKSlotActive`).
+1. **Initial Import (`rotation_count = 0`)**: Backup key is imported into Slot `8` and active key into Slot `3`.
 2. **Backup Slot Cycle**: Subsequent rotations cycle through 5 backup slots in fixed order: `9 -> 10 -> 11 -> 12 -> 8` (indexed by `rotation_count % 5`):
    - **Rotation 1** (`count: 0 -> 1`): Targets backup **Slot 9**
    - **Rotation 2** (`count: 1 -> 2`): Targets backup **Slot 10**
@@ -284,21 +282,21 @@ sending `Authenticated-Admin-Count` and per-slot `MBK-Slot` headers to the manag
    - **Quorum Check**: Validates that the session's authenticated admin count meets the unit's signature threshold before locking the unit.
    - **Step 0 (CMS Preflight & Lock)**: Calls `POST /api/v1/crypto_units/{id}/master_key/rotate` to validate state and lock the unit (`allow_import=false`, `is_import_successful=false`).
    - **Step 1 (Backup Slot Import)**: Imports the new key shares into the target backup slot (with `Authenticated-Admin-Count` and `Is-Rotate: true` headers). If this fails, the preflight lock is released (`aborted=true`) and the active key remains unchanged.
-   - **Step 2 (Active Slot Import)**: Imports the same key shares into active Slot `3`. If this fails, the HSM is left partial, the lock remains set, and `ErrMBKRotationIncomplete` is returned.
+   - **Step 2 (Active Slot Import)**: Imports the same key shares into active Slot `3`. If this fails, the HSM is left partial, the lock remains set, and `ErrMKRotationIncomplete` is returned.
    - **Step 3 (Read Back & Verification)**: Reads slot hashes from the HSM and confirms active Slot `3` is present and matches one of the backup slots (`8`–`12`).
-   - **Step 4 (Atomic Commit)**: Commits `newHashedMK` and `slotHashes` to `POST /api/v1/crypto_units/{id}/master_key/rotate`. If the commit fails, returns `ErrMBKRecordSyncRequired` for a single unit or `ErrMBKOutOfSync` for multiple units.
+   - **Step 4 (Atomic Commit)**: Commits `newHashedMK` and `slotHashes` to `POST /api/v1/crypto_units/{id}/master_key/rotate`. If the commit fails, returns `ErrMKRecordSyncRequired` for a single unit or `ErrMKOutOfSync` for multiple units.
 4. **Recovery, Sync & Cancellation Safety**:
    - **90-Day Cooldown**: CMS enforces a minimum 90-day cooldown between rotations unless `allow_frequent_rotation` is enabled in the database, or units are in sync/recovery mode.
    - **Recrypt Safety**: Before overwriting an existing backup slot, external keys encrypted with old master keys must be re-encrypted (`ibmcloud kp crypto-unit recrypt-keys`).
    - **Multi-Unit Auto-Sync**: If crypto units have differing rotation counts, all units are rotated in sync mode (`skipValidation=true`, `baseRotationCount = leaderCount - 1`) to bring them to the leader's count.
-   - **Single-Unit Partial State & Retries**: When rotating a single unit left locked with no committed rotation (`allow_import=false` and `is_import_successful=false`), `RotateMasterKey*` diagnoses the HSM instead of rotating again — returning `ErrMBKRecordSyncRequired` if Slot `3` matches the target backup slot, or releasing the lock and returning `ErrMBKRotationIncomplete` otherwise. When retrying after an unlocked failure (`is_import_successful=false`), CMS validation is skipped.
+   - **Single-Unit Partial State & Retries**: When rotating a single unit left locked with no committed rotation (`allow_import=false` and `is_import_successful=false`), `RotateMasterKey*` diagnoses the HSM instead of rotating again — returning `ErrMKRecordSyncRequired` if Slot `3` matches the target backup slot, or releasing the lock and returning `ErrMKRotationIncomplete` otherwise. When retrying after an unlocked failure (`is_import_successful=false`), CMS validation is skipped.
    - **Context Cancellation**: `RotateMasterKey*` and `SyncMasterKeyRecord*` detach from caller cancellation signals while preserving context values (auth tokens, headers) so in-flight HSM/CMS calls are not interrupted.
 
 ##### Record Sync (`SyncMasterKeyRecord*`)
 
 `SyncMasterKeyRecord*` reads slot hashes from the HSM and returns a `RecordSyncResult` whose `Action` is one of:
 
-- `RecordSyncActionSeeded` (`"seeded"`): `HashedMBK` was nil/empty and backup Slot `8` exists; seeds the initial record without changing `rotation_count` or import flags.
+- `RecordSyncActionSeeded` (`"seeded"`): `HashedMK` was nil/empty and backup Slot `8` exists; seeds the initial record without changing `rotation_count` or import flags.
 - `RecordSyncActionRepaired` (`"repaired"`): Single-unit instance left locked (`allow_import=false`, `is_import_successful=false`) where active Slot `3` matches the target backup slot; repairs the CMS record.
 - `RecordSyncActionNoOp` (`"no-op"`): The record is already up to date, or a partial rotation did not finish on the HSM.
 
@@ -308,25 +306,25 @@ spec := &dedicated.MasterKeyPartsSpec{
 }
 
 state, err := client.GetMasterKeyState(cryptoUnitID)
-// state.RotationCount, state.HashedMBK, state.BackupSlotNumber, state.BackupSlotHash, ...
+// state.RotationCount, state.HashedMK, state.BackupSlotNumber, state.BackupSlotHash, ...
 
 results, err := client.RotateMasterKeyOnCryptoUnits(ctx, cryptoUnitIDs, spec)
 switch {
-case errors.Is(err, dedicated.ErrMBKRecordSyncRequired):
+case errors.Is(err, dedicated.ErrMKRecordSyncRequired):
     // HSM rotated, database not updated (single crypto unit): call SyncMasterKeyRecord
     syncRes, err := client.SyncMasterKeyRecord(cryptoUnitIDs[0])
     // syncRes.Action, syncRes.RotationCount, syncRes.Message
-case errors.Is(err, dedicated.ErrMBKOutOfSync), errors.Is(err, dedicated.ErrMBKRotationIncomplete):
+case errors.Is(err, dedicated.ErrMKOutOfSync), errors.Is(err, dedicated.ErrMKRotationIncomplete):
     // run the rotation again, it recovers or syncs the crypto units
 }
 ```
 
 | Error | Meaning | Recovery |
 | --- | --- | --- |
-| `ErrMBKRotationIncomplete` | The HSM state is partial or could not be confirmed | Run the rotation again |
-| `ErrMBKRecordSyncRequired` | The rotation finished on the HSM but the database was not updated (single crypto unit) | `SyncMasterKeyRecord` |
-| `ErrMBKOutOfSync` | The database commit failed with several crypto units, so their rotation counts differ | Run the rotation again |
-| `ErrMBKSeedFailed` | Import succeeded but the database record was not seeded | `SyncMasterKeyRecord` |
+| `ErrMKRotationIncomplete` | The HSM state is partial or could not be confirmed | Run the rotation again |
+| `ErrMKRecordSyncRequired` | The rotation finished on the HSM but the database was not updated (single crypto unit) | `SyncMasterKeyRecord` |
+| `ErrMKOutOfSync` | The database commit failed with several crypto units, so their rotation counts differ | Run the rotation again |
+| `ErrMKSeedFailed` | Import succeeded but the database record was not seeded | `SyncMasterKeyRecord` |
 
 #### Audit
 

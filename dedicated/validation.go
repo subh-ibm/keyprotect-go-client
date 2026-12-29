@@ -221,11 +221,11 @@ func validateDeleteQuorum(users []UserInfo, authenticatedUsers []string, usernam
 	return nil
 }
 
-// validateSignatureQuorum applies the CMS master key rule on the client side:
+// validateAuthAgainstThreshold applies the CMS master key rule on the client side:
 // the admins authenticated on the session must reach the signature threshold
 // before a master key is imported or rotated. A threshold of 0 (not
 // configured) is left to the management service to reject.
-func validateSignatureQuorum(authenticatedAdmins, signatureThreshold int) error {
+func validateAuthAgainstThreshold(authenticatedAdmins, signatureThreshold int) error {
 	if signatureThreshold > 0 && authenticatedAdmins < signatureThreshold {
 		return fmt.Errorf("insufficient authenticated admins: signature-threshold requires %d, got %d",
 			signatureThreshold, authenticatedAdmins)
@@ -259,13 +259,13 @@ func validateFileSyntax(path string) error {
 	return nil
 }
 
-// validateRotateSpec checks the key shares of a rotation and returns the
-// comma-separated keyspec. Like the CLI, rotation never generates key shares.
-// Each entry is "filepath#passphrase". An entry must not be blank, have
-// leading or trailing whitespace, contain a comma (the keyspec separator),
-// point to a directory, or repeat a file already listed; at least two distinct
-// shares are required, as for an import.
-func validateRotateSpec(spec *MasterKeyPartsSpec) (string, error) {
+// validateKeyShareFiles checks the key shares of an import or a rotation and
+// returns the comma-separated keyspec. Neither flow generates key shares, so
+// the files must already exist. Each entry is "filepath#passphrase". An entry
+// must not be blank, have leading or trailing whitespace, contain a comma (the
+// keyspec separator), point to a directory, or repeat a file already listed; at
+// least two distinct shares are required.
+func validateKeyShareFiles(spec *MasterKeyPartsSpec) (string, error) {
 	if spec == nil {
 		return "", fmt.Errorf("master key parts spec cannot be nil")
 	}
@@ -304,4 +304,14 @@ func validateRotateSpec(spec *MasterKeyPartsSpec) (string, error) {
 		return "", fmt.Errorf("array of KeyShareFiles cannot be less than 2")
 	}
 	return strings.Join(spec.KeyShareFiles, ","), nil
+}
+
+// validateAllCryptoUnitsGiven checks that a rotation covers every crypto unit
+// of the instance. The rotation plan is based on the given units only, so a
+// unit left out would silently keep the old Master Key and rotation count.
+func validateAllCryptoUnitsGiven(given []string, instanceCount int) error {
+	if len(given) != instanceCount {
+		return fmt.Errorf("the master key must be rotated on all %d crypto units of the instance, but %d were given", instanceCount, len(given))
+	}
+	return nil
 }

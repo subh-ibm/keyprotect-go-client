@@ -220,20 +220,20 @@ func getErrorMessage(code uint32) string {
 
 // Errors returned by rotation and record-sync. Use errors.Is to test for them.
 var (
-	// ErrMBKRotationIncomplete means the HSM state could not be confirmed or is
+	// ErrMKRotationIncomplete means the HSM state could not be confirmed or is
 	// partially updated. Running rotate again completes or recovers it.
-	ErrMBKRotationIncomplete = errors.New("master key rotation could not be completed or confirmed; re-run the rotation")
+	ErrMKRotationIncomplete = errors.New("master key rotation could not be completed or confirmed; re-run the rotation")
 
-	// ErrMBKRecordSyncRequired means the rotation finished on the HSM but the
+	// ErrMKRecordSyncRequired means the rotation finished on the HSM but the
 	// database record was not updated. Run SyncMasterKeyRecord to repair it.
-	ErrMBKRecordSyncRequired = errors.New("master key rotation is partially complete; run record-sync")
+	ErrMKRecordSyncRequired = errors.New("master key rotation is partially complete; run record-sync")
 
-	// ErrMBKOutOfSync means the crypto units were not all updated, so their
+	// ErrMKOutOfSync means the crypto units were not all updated, so their
 	// rotation counts differ. Re-running rotate syncs all crypto units.
-	ErrMBKOutOfSync = errors.New("master key rotation aborted; the crypto units are not in sync, re-run the rotation to sync them")
+	ErrMKOutOfSync = errors.New("master key rotation aborted; the crypto units are not in sync, re-run the rotation to sync them")
 
-	// ErrMBKSeedFailed is returned as a warning by ImportMasterKey when the
+	// ErrMKSeedFailed is returned as a warning by ImportMasterKey when the
 	// import succeeded but the database record could not be seeded. Run
 	// SyncMasterKeyRecord to repair it; rotation is blocked until then.
-	ErrMBKSeedFailed = errors.New("master key import succeeded but the database record could not be updated; run record-sync")
+	ErrMKSeedFailed = errors.New("master key import succeeded but the database record could not be updated; run record-sync")
 )
